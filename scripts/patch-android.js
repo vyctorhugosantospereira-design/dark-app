@@ -1,12 +1,40 @@
 // Depois do "cap add android": permissões (microfone), ícone do Dark e cor da barra.
 const fs = require("fs"), path = require("path");
 const A = path.join(__dirname, "..", "android", "app", "src", "main");
-// 1) permissões
+// 1) permissões + serviço "sempre escutando" + apps que o Dark pode abrir
 const mf = path.join(A, "AndroidManifest.xml");
 let x = fs.readFileSync(mf, "utf8");
-for (const p of ["android.permission.INTERNET", "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"])
+for (const p of ["android.permission.INTERNET", "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
+  "com.android.alarm.permission.SET_ALARM", "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+  "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.SCHEDULE_EXACT_ALARM", "android.permission.RECEIVE_BOOT_COMPLETED"])
   if (!x.includes(`"${p}"`)) x = x.replace("</manifest>", `    <uses-permission android:name="${p}" />\n</manifest>`);
+if (!x.includes("<queries>")) x = x.replace("</manifest>", `    <queries>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+        <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+    </queries>
+</manifest>`);
+if (!x.includes("DarkListenService")) x = x.replace("</application>", `        <service android:name=".DarkListenService" android:exported="false" android:foregroundServiceType="microphone" />
+    </application>`);
 fs.writeFileSync(mf, x);
+// código nativo do Dark (plugin + serviço de escuta)
+const javaDir = path.join(A, "java", "com", "darkweaver", "app");
+for (const f of fs.readdirSync(path.join(__dirname, "..", "native"))) if (f.endsWith(".java")) fs.copyFileSync(path.join(__dirname, "..", "native", f), path.join(javaDir, f));
+const ma = path.join(javaDir, "MainActivity.java");
+fs.writeFileSync(ma, `package com.darkweaver.app;
+
+import android.os.Bundle;
+import com.getcapacitor.BridgeActivity;
+
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        registerPlugin(DarkNativePlugin.class);
+        super.onCreate(savedInstanceState);
+    }
+}
+`);
 // 2) ícone (desenhado aqui mesmo, em todos os tamanhos)
 const { Resvg } = require("@resvg/resvg-js");
 const font = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf", "DejaVuSans-Bold.ttf");
@@ -31,4 +59,4 @@ fs.rmSync(path.join(A, "res", "mipmap-anydpi-v26"), { recursive: true, force: tr
 // 3) cor de fundo da splash/barra
 const colors = path.join(A, "res", "values", "colors.xml");
 if (!fs.existsSync(colors)) fs.writeFileSync(colors, `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n</resources>\n`);
-console.log("✅ Android ajustado: microfone liberado + ícone do Dark");
+console.log("✅ Android ajustado: microfone, alarme, escuta em segundo plano, plugin do Dark e ícone");

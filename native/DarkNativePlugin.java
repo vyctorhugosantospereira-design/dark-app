@@ -1,0 +1,129 @@
+package com.darkweaver.app;
+
+import android.Manifest;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.hardware.camera2.CameraCharacteristics;
+import android.hardware.camera2.CameraManager;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.provider.AlarmClock;
+
+import com.getcapacitor.JSObject;
+import com.getcapacitor.PermissionState;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.getcapacitor.annotation.Permission;
+import com.getcapacitor.annotation.PermissionCallback;
+
+import java.text.Normalizer;
+import java.util.Calendar;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+
+// Comandos do celular pro Dark: alarme, abrir app, lanterna, bateria e o "sempre escutando".
+@CapacitorPlugin(
+    name = "DarkNative",
+    permissions = {
+        @Permission(strings = { Manifest.permission.RECORD_AUDIO }, alias = "microfone"),
+        @Permission(strings = { "android.permission.POST_NOTIFICATIONS" }, alias = "notificacoes")
+    }
+)
+public class DarkNativePlugin extends Plugin {
+
+    // ---------- alarme de verdade no relógio do celular ----------
+    @PluginMethod
+    public void alarme(PluginCall call) {
+        try {
+            int hora, minuto;
+            if (call.hasOption("at")) {
+                Calendar c = Calendar.getInstance();
+                c.setTimeInMillis(call.getLong("at", System.currentTimeMillis()));
+                hora = c.get(Calendar.HOUR_OF_DAY); minuto = c.get(Calendar.MINUTE);
+            } else { hora = call.getInt("hora", 7); minuto = call.getInt("minuto", 0); }
+            DarkActions.setAlarm(getContext(), hora, minuto, call.getString("texto", "Dark"));
+            JSObject r = new JSObject(); r.put("ok", true); r.put("hora", hora); r.put("minuto", minuto);
+            call.resolve(r);
+        } catch (Exception e) { call.reject("não consegui criar o alarme: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void abrirApp(PluginCall call) {
+        String nome = call.getString("nome", "");
+        String r = DarkActions.openApp(getContext(), nome);
+        if (r == null) call.reject("não achei o app \"" + nome + "\" no celular");
+        else { JSObject o = new JSObject(); o.put("app", r); call.resolve(o); }
+    }
+
+    @PluginMethod
+    public void lanterna(PluginCall call) {
+        try { DarkActions.torch(getContext(), call.getBoolean("on", true)); call.resolve(); }
+        catch (Exception e) { call.reject("lanterna: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void bateria(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("nivel", DarkActions.batteryLevel(getContext()));
+        o.put("carregando", DarkActions.charging(getContext()));
+        call.resolve(o);
+    }
+
+    // ---------- sempre escutando ----------
+    @PluginMethod
+    public void escutaIniciar(PluginCall call) {
+        if (getPermissionState("microfone") != PermissionState.GRANTED) { requestPermissionForAlias("microfone", call, "permEscuta"); return; }
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notificacoes") != PermissionState.GRANTED) { requestPermissionForAlias("notificacoes", call, "permEscuta"); return; }
+        startListen(call);
+    }
+
+    @PermissionCallback
+    private void permEscuta(PluginCall call) {
+        if (getPermissionState("microfone") != PermissionState.GRANTED) { call.reject("sem permissão de microfone"); return; }
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notificacoes") != PermissionState.GRANTED) { requestPermissionForAlias("notificacoes", call, "permEscutaNotif"); return; }
+        startListen(call);
+    }
+
+    @PermissionCallback
+    private void permEscutaNotif(PluginCall call) { startListen(call); }
+
+    private void startListen(PluginCall call) {
+        try {
+            SharedPreferences p = getContext().getSharedPreferences("dark", Context.MODE_PRIVATE);
+            p.edit()
+                .putString("relay", call.getString("relay", "https://ntfy.sh"))
+                .putString("key", call.getString("key", ""))
+                .putString("cmd", call.getString("cmd", ""))
+                .putString("res", call.getString("res", ""))
+                .putString("palavras", call.getString("palavras", "dark,jarvis,darkweaver,darque,dárque"))
+                .putBoolean("falar", call.getBoolean("falar", true))
+                .putBoolean("ligado", true)
+                .apply();
+            Intent i = new Intent(getContext(), DarkListenService.class);
+            if (Build.VERSION.SDK_INT >= 26) getContext().startForegroundService(i); else getContext().startService(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("não consegui ligar a escuta: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void escutaParar(PluginCall call) {
+        getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).edit().putBoolean("ligado", false).apply();
+        getContext().stopService(new Intent(getContext(), DarkListenService.class));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void escutaStatus(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("ligado", DarkListenService.running);
+        o.put("ouvido", DarkListenService.lastHeard);
+        call.resolve(o);
+    }
+}
