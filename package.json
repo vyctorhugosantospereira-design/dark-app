@@ -1,0 +1,22 @@
+{
+  "name": "dark-app",
+  "version": "1.0.0",
+  "private": true,
+  "description": "App do Dark (DARKWEAVER) — painel, chat, música e servidor",
+  "scripts": {
+    "android:add": "cap add android",
+    "android:patch": "node scripts/patch-android.js",
+    "android:sync": "cap sync android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.0.0",
+    "@resvg/resvg-js": "^2.6.2",
+    "dejavu-fonts-ttf": "^2.37.3"
+  }
+}

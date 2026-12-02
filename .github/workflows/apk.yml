@@ -1,0 +1,58 @@
+name: Gerar APK do Dark
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Instalar
+        run: npm install --no-audit --no-fund
+
+      - name: Criar projeto Android
+        run: |
+          npx cap add android
+          node scripts/patch-android.js
+          npx cap sync android
+
+      - name: Montar APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Renomear
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk Dark.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dark-apk
+          path: Dark.apk
+
+      - name: Publicar pra baixar no celular
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: App do Dark v1.0.${{ github.run_number }}
+          body: |
+            Baixa o **Dark.apk** aqui embaixo e instala (o Android vai pedir pra permitir instalar apps desta fonte).
+            Primeira vez: manda `!app` no Discord e cola o código que o Dark te mandar no privado.
+          files: Dark.apk
+          make_latest: true
