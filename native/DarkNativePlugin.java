@@ -43,7 +43,7 @@ public class DarkNativePlugin extends Plugin {
     public void alarme(PluginCall call) {
         try {
             int hora, minuto;
-            if (call.hasOption("at")) {
+            if (call.getData().has("at")) {
                 Calendar c = Calendar.getInstance();
                 c.setTimeInMillis(call.getLong("at", System.currentTimeMillis()));
                 hora = c.get(Calendar.HOUR_OF_DAY); minuto = c.get(Calendar.MINUTE);

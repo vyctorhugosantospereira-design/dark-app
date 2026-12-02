@@ -13,6 +13,7 @@ const Ponte = {
     const m = /^dark1\.([A-Za-z0-9_-]{40,})\.([A-Za-z0-9_-]+)$/.exec(String(code).trim().replace(/\s+/g, ""));
     if (!m) throw new Error("código inválido");
     const raw = unb64u(m[1]); if (raw.length !== 32) throw new Error("código inválido");
+    this.keyB64 = m[1];
     this.relay = dec.decode(unb64u(m[2])).replace(/\/+$/, "");
     this.key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
     const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", concat(enc.encode("dark-app-v1:"), raw)))).map(x => x.toString(16).padStart(2, "0")).join("");
@@ -44,6 +45,7 @@ const Ponte = {
         if (m.attachment?.url) { const r = await fetch(m.attachment.url); res = await this.open(new Uint8Array(await r.arrayBuffer()), this.T.res); }
         else res = await this.open(unb64u(m.message), this.T.res);
       } catch (_) { return; }
+      if (res.push) { onPush(res.push); return; }
       const p = this.pending.get(res.id); if (!p) return;
       this.pending.delete(res.id); clearTimeout(p.timer);
       res.ok ? p.ok(res.data) : p.no(new Error(res.error || "erro"));
@@ -70,6 +72,37 @@ const Ponte = {
   },
 };
 
+// ================= CELULAR (plugins nativos) =================
+const N = {
+  on: () => !!window.Capacitor?.isNativePlatform?.(),
+  call: (plugin, method, opts = {}) => window.Capacitor.nativePromise(plugin, method, opts),
+};
+async function falar(text) {
+  if (store.get("dark_falar") !== "1" || !text) return;
+  const t = String(text).replace(/<[@#:][^>]*>/g, "").replace(/https?:\/\/\S+/g, "link").replace(/[*_`~>#]/g, "").replace(/\p{Extended_Pictographic}/gu, "").trim();
+  if (!t) return;
+  try { if (N.on()) await N.call("TextToSpeech", "speak", { text: t, lang: "pt-BR", rate: 1.0, pitch: 1.0, volume: 1.0, category: "ambient", queueStrategy: 0 }); else if (window.speechSynthesis) { const u = new SpeechSynthesisUtterance(t); u.lang = "pt-BR"; speechSynthesis.speak(u); } } catch (_) {}
+}
+// comandos do celular que o bot mandou executar (alarme, abrir app, lanterna, bateria)
+async function runPhone(list) {
+  const out = [];
+  for (const a of list || []) {
+    try {
+      if (!N.on()) { out.push(`(no celular: ${a.tipo})`); continue; }
+      if (a.tipo === "alarme") { const r = await N.call("DarkNative", "alarme", { at: a.at, texto: a.texto }); out.push(`⏰ alarme pras ${String(r.hora).padStart(2, "0")}:${String(r.minuto).padStart(2, "0")}`); }
+      else if (a.tipo === "abrir") await N.call("DarkNative", "abrirApp", { nome: a.nome });
+      else if (a.tipo === "lanterna") await N.call("DarkNative", "lanterna", { on: !!a.on });
+      else if (a.tipo === "bateria") { const r = await N.call("DarkNative", "bateria"); out.push(`🔋 ${r.nivel}%${r.carregando ? " (carregando)" : ""}`); }
+    } catch (e) { out.push("❌ " + (e.message || e)); }
+  }
+  return out;
+}
+async function notificar(id, title, body, at = Date.now() + 1500) {
+  if (!N.on()) return;
+  try { await N.call("LocalNotifications", "schedule", { notifications: [{ id, title, body, schedule: { at: new Date(at).toISOString(), allowWhileIdle: true } }] }); } catch (_) {}
+}
+function onPush(p) { toast(`${p.title}: ${p.body}`, 6000); notificar(Math.floor(Math.random() * 1e9), p.title, p.body); falar(`${p.title}. ${p.body}`); if (tab === "painel") loadLembretes(); }
+
 // ================= UI =================
 const toast = (t, ms = 2600) => { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), ms); };
 function setConn(on) { $("#connDot").className = "dot " + (on ? "on" : "off"); $("#connTxt").textContent = on ? "conectado" : "sem conexão"; }
@@ -85,7 +118,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") loadStatus(); if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
+  if (t === "painel") loadStatus(); if (t === "casa") loadCasa(); if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -102,7 +135,40 @@ async function loadStatus() {
     $("#iaList").querySelectorAll("input").forEach(i => i.onchange = () => busy(null, async () => { await Ponte.send("ia", { guildId: i.dataset.g, on: i.checked }); toast(i.checked ? "🟢 IA ligada" : "🔴 IA desligada"); }).catch(() => { i.checked = !i.checked; }));
     renderMini(s.music);
   } catch (e) { toast("❌ " + e.message); }
+  loadLembretes();
+  escutaStatus();
 }
+// ---------- lembretes (agenda notificação no celular) ----------
+const fmtWhen = at => new Date(at).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+async function loadLembretes(quiet) {
+  try {
+    const r = await Ponte.send("lembretes", {}, { timeout: 25000 });
+    $("#lembList").innerHTML = r.lista.map(l => `<div><span style="flex:1">${l.alarme ? "⏰" : "🔔"} <b>${esc(fmtWhen(l.at))}</b><br><span class="muted">${esc(l.texto)}</span></span><button class="btn" data-del="${l.id}">🗑️</button></div>`).join("") || `<div class="muted">nenhum lembrete</div>`;
+    $("#lembList").querySelectorAll("[data-del]").forEach(b => b.onclick = () => busy(b, async () => { await Ponte.send("lembreteApagar", { id: Number(b.dataset.del) }); if (N.on()) N.call("LocalNotifications", "cancel", { notifications: [{ id: 700000 + Number(b.dataset.del) }] }).catch(() => {}); loadLembretes(); }).catch(() => {}));
+    // agenda no celular (funciona até com o app fechado)
+    if (N.on()) {
+      await N.call("LocalNotifications", "requestPermissions").catch(() => {});
+      const notifs = r.lista.filter(l => l.at > Date.now()).map(l => ({ id: 700000 + l.id, title: l.alarme ? "⏰ ACORDA!" : "⏰ Lembrete do Dark", body: l.texto, schedule: { at: new Date(l.at).toISOString(), allowWhileIdle: true } }));
+      if (notifs.length) await N.call("LocalNotifications", "schedule", { notifications: notifs }).catch(() => {});
+    }
+  } catch (e) { if (!quiet) $("#lembList").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+// ---------- ajustes: responder falando / sempre escutando ----------
+$("#optFalar").checked = store.get("dark_falar") === "1";
+$("#optFalar").onchange = () => { store.set("dark_falar", $("#optFalar").checked ? "1" : "0"); if ($("#optFalar").checked) falar("beleza, agora eu respondo falando"); };
+async function escutaStatus() {
+  if (!N.on()) { $("#escutaTxt").textContent = "só funciona no app instalado no celular"; return; }
+  try { const r = await N.call("DarkNative", "escutaStatus"); $("#optEscuta").checked = !!r.ligado; $("#escutaTxt").innerHTML = r.ligado ? `<span class="listening">● escutando</span>${r.ouvido ? " — ouvi: " + esc(r.ouvido) : ""}` : "fala \"Dark\" ou \"Jarvis\" e o pedido, mesmo com a tela desligada"; } catch (_) {}
+}
+$("#optEscuta").onchange = async () => {
+  const on = $("#optEscuta").checked;
+  if (!N.on()) { $("#optEscuta").checked = false; return toast("isso só funciona no app instalado no celular"); }
+  try {
+    if (on) { await N.call("DarkNative", "escutaIniciar", { relay: Ponte.relay, key: Ponte.keyB64, cmd: Ponte.T.cmd, res: Ponte.T.res, palavras: "dark,jarvis,darkweaver,darque,dárque", falar: true }); toast("👂 agora é só chamar: \"Dark, ...\" ou \"Jarvis, ...\"", 4000); }
+    else { await N.call("DarkNative", "escutaParar"); toast("escuta desligada"); }
+  } catch (e) { $("#optEscuta").checked = !on; toast("❌ " + (e.message || e)); }
+  setTimeout(escutaStatus, 800);
+};
 function renderMini(m) { $("#miniNp").innerHTML = m?.current ? `<b>${esc(m.current.title)}</b><br><span class="muted">${esc(m.current.author)}${m.paused ? " • pausado" : ""}</span>` : `<span class="muted">nada tocando</span>`; }
 $("#logBtn").onclick = () => busy($("#logBtn"), async () => {
   const r = await Ponte.send("logs", { n: 150, filtro: $("#logFilter").value });
@@ -130,7 +196,10 @@ async function talk(payload, shown) {
     const r = await Ponte.send("chat", payload, { timeout: 90000 });
     t.remove();
     if (r.heard) { bubble("me", "🎤 " + r.heard); saveHist("me", "🎤 " + r.heard); }
-    bubble("dk", r.reply); saveHist("dk", r.reply);
+    const extra = await runPhone(r.phone);
+    const txt = [r.reply, ...extra].join("\n");
+    bubble("dk", txt); saveHist("dk", txt); falar(txt);
+    if ((r.phone || []).length || /⏰/.test(r.reply)) loadLembretes(true);
   } catch (e) { t.remove(); bubble("sys", "❌ " + e.message); }
 }
 function sendText() { const v = $("#chatIn").value.trim(); if (!v) return; $("#chatIn").value = ""; talk({ text: v }, v); }
@@ -159,6 +228,32 @@ async function startRec(e) {
 function stopRec(e) { e?.preventDefault?.(); if (rec && rec.state === "recording") rec.stop(); }
 $("#micBtn").addEventListener("pointerdown", startRec);
 ["pointerup", "pointerleave", "pointercancel"].forEach(ev => $("#micBtn").addEventListener(ev, stopRec));
+
+// ---------- casa ----------
+const ICON = { luz: "💡", tomada: "🔌", interruptor: "🎚️", ventilador: "🌀", ar: "❄️", cena: "🎬", rotina: "⚙️", cortina: "🪟", "tv/som": "📺", fechadura: "🔒" };
+async function loadCasa() {
+  try {
+    const r = await Ponte.send("casaLista", {}, { timeout: 30000 });
+    if (!r.conectada) { $("#casaList").innerHTML = `<div class="muted">você ainda não conectou sua casa. escolhe abaixo como conectar 👇</div>`; return; }
+    $("#casaList").innerHTML = (r.aparelhos.map(d => `<div class="dev ${d.on ? "on" : ""}" data-k="${esc(d.key)}"><div class="ic">${ICON[d.tipo] || "🔘"}</div><div style="flex:1;min-width:0"><b>${esc(d.nome)}</b><div class="muted">${esc(d.tipo)} • ${esc(d.prov)}${d.brilho != null ? ` • ${d.brilho}%` : ""}</div>${d.brilho != null ? `<input type="range" min="1" max="100" value="${d.brilho || 50}" data-b="${esc(d.nome)}">` : ""}</div>${/cena|rotina/.test(d.tipo) ? `<button class="btn" data-run="${esc(d.nome)}">▶</button>` : `<label class="switch"><input type="checkbox" data-sw="${esc(d.nome)}" ${d.on ? "checked" : ""}><i></i></label>`}</div>`).join("") || `<div class="muted">nenhum aparelho encontrado</div>`) + (r.erros?.length ? `<div class="muted" style="margin-top:8px">❌ ${esc(r.erros.join(" • "))}</div>` : "");
+    $("#casaList").querySelectorAll("[data-sw]").forEach(i => i.onchange = () => casaSet(i.dataset.sw, i.checked ? "ligar" : "desligar").then(() => i.closest(".dev").classList.toggle("on", i.checked)).catch(() => { i.checked = !i.checked; }));
+    $("#casaList").querySelectorAll("[data-b]").forEach(i => i.onchange = () => casaSet(i.dataset.b, "brilho", Number(i.value)).catch(() => {}));
+    $("#casaList").querySelectorAll("[data-run]").forEach(b => b.onclick = () => casaSet(b.dataset.run, "ligar").catch(() => {}));
+  } catch (e) { $("#casaList").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+async function casaSet(nome, acao, valor) { const r = await Ponte.send("casaSet", { nome, acao, valor }, { timeout: 30000 }); toast(r.msg, 3000); if (/❌|não achei/.test(r.msg)) throw new Error(r.msg); }
+let ct = "tuya";
+document.querySelectorAll("[data-ct]").forEach(b => b.onclick = () => { ct = b.dataset.ct; document.querySelectorAll("[data-ct]").forEach(x => x.classList.toggle("sel", x === b)); document.querySelectorAll("[data-cf]").forEach(f => f.classList.toggle("hidden", f.dataset.cf !== ct)); });
+$("#casaConnBtn").onclick = () => busy($("#casaConnBtn"), async () => {
+  const a = ct === "tuya" ? { id: $("#tuyaId").value.trim(), secret: $("#tuyaSecret").value.trim(), region: $("#tuyaReg").value }
+    : ct === "ha" ? { url: $("#haUrl").value.trim(), token: $("#haTok").value.trim() }
+    : { nome: $("#lkNome").value.trim(), on: $("#lkOn").value.trim(), off: $("#lkOff").value.trim() || null };
+  if (Object.entries(a).some(([k, v]) => k !== "off" && !v)) return toast("preenche os campos");
+  const r = await Ponte.send("casaConectar", { tipo: ct, a }, { timeout: 40000 });
+  toast(r.erros?.length ? "⚠️ salvei, mas: " + r.erros.join(" • ") : `✅ conectado! ${r.aparelhos} aparelho(s)`, 5000);
+  document.querySelectorAll("#casaConn input").forEach(i => i.value = "");
+  loadCasa();
+}).catch(() => {});
 
 // ---------- música ----------
 function renderMusic(m) {

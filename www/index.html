@@ -86,6 +86,15 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
 #pair h1{text-align:center;margin:0 0 6px}
 #pair p{color:var(--dim);text-align:center;margin:0 0 20px}
 .hidden{display:none!important}
+.dev{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.dev:last-child{border:0}
+.dev .ic{width:40px;height:40px;border-radius:12px;background:var(--card2);display:grid;place-items:center;font-size:20px;flex:none}
+.dev.on .ic{background:#3b2f12;box-shadow:0 0 14px rgba(250,204,21,.35)}
+.dev input[type=range]{width:100%;padding:0;margin-top:6px;accent-color:var(--acc);background:none;border:0}
+.tabs{display:flex;gap:6px;margin-bottom:10px}.tabs button{flex:1}.tabs .sel{background:var(--acc);border-color:var(--acc);color:#fff}
+.set{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.set:last-child{border:0}
+.set div{flex:1}.set small{display:block;color:var(--dim);font-size:12px}
+.listening{color:var(--ok)}
 </style>
 </head>
 <body>
@@ -120,6 +129,12 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
         </div>
         <div class="muted" style="margin-top:10px" id="sServer"></div>
       </div>
+      <div class="card">
+        <h2>Assistente</h2>
+        <div class="set"><div>Responder falando<small>o Dark fala as respostas em voz alta</small></div><label class="switch"><input type="checkbox" id="optFalar"><i></i></label></div>
+        <div class="set"><div>Sempre escutando<small id="escutaTxt">fala "Dark" ou "Jarvis" e o pedido, mesmo com a tela desligada</small></div><label class="switch"><input type="checkbox" id="optEscuta"><i></i></label></div>
+      </div>
+      <div class="card"><h2>Lembretes</h2><div class="list" id="lembList"><div class="muted">carregando…</div></div><div class="muted" style="margin-top:8px">pede no chat: <i>me lembra amanhã às 20h de ver o jogo</i> • <i>me acorda às 7h</i></div></div>
       <div class="card"><h2>IA de voz</h2><div class="list" id="iaList"><div class="muted">carregando…</div></div></div>
       <div class="card"><h2>Tocando agora</h2><div id="miniNp" class="muted">–</div></div>
       <div class="card">
@@ -141,6 +156,22 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
         <input id="chatIn" placeholder="fala com o Dark…" autocomplete="off">
         <button class="btn round" id="micBtn" title="Segura pra gravar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4"/></svg></button>
         <button class="btn round p" id="sendBtn"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3 20.5 21 12 3 3.5l.01 6.6L15 12 3.01 13.9z"/></svg></button>
+      </div>
+    </section>
+
+    <section data-tab="casa" class="hidden">
+      <div class="card" id="casaCard"><h2>Minha casa</h2><div id="casaList" class="muted">carregando…</div></div>
+      <div class="card" id="casaConn">
+        <h2>Conectar aparelhos</h2>
+        <div class="tabs"><button class="btn sel" data-ct="tuya">Smart Life</button><button class="btn" data-ct="ha">Home Assistant</button><button class="btn" data-ct="link">Link</button></div>
+        <div data-cf="tuya"><div class="muted">Positivo, Intelbras, Ekaza e genéricas. Cria um projeto grátis em iot.tuya.com → Cloud → Development → <b>Link App Account</b> (escaneia com o Smart Life) e cola:</div>
+          <label class="l">Access ID</label><input id="tuyaId" autocomplete="off"><label class="l">Access Secret</label><input id="tuyaSecret" autocomplete="off">
+          <label class="l">Região</label><select id="tuyaReg"><option value="us">Américas (Brasil)</option><option value="eu">Europa</option><option value="in">Índia</option><option value="cn">China</option></select></div>
+        <div data-cf="ha" class="hidden"><div class="muted">Home Assistant liga quase qualquer marca. Perfil → Tokens de acesso de longa duração.</div>
+          <label class="l">Endereço</label><input id="haUrl" placeholder="https://seu-home-assistant"><label class="l">Token</label><input id="haTok" autocomplete="off"></div>
+        <div data-cf="link" class="hidden"><div class="muted">Qualquer coisa com link: Alexa (Voice Monkey), IFTTT, Shelly, Tasmota…</div>
+          <label class="l">Nome</label><input id="lkNome" placeholder="luz da varanda"><label class="l">Link pra ligar</label><input id="lkOn" placeholder="https://..."><label class="l">Link pra desligar (opcional)</label><input id="lkOff" placeholder="https://..."></div>
+        <div style="height:10px"></div><button class="btn p wide" id="casaConnBtn">Conectar</button>
       </div>
     </section>
 
@@ -208,6 +239,7 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
   <nav id="nav" class="hidden">
     <button data-go="painel" class="sel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Painel</button>
     <button data-go="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>Chat</button>
+    <button data-go="casa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 3l9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>Casa</button>
     <button data-go="musica"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Música</button>
     <button data-go="servidor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6c0 5 3.8 9.4 9 10 5.2-.6 9-5 9-10V6z"/></svg>Servidor</button>
   </nav>
