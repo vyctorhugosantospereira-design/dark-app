@@ -6,7 +6,8 @@
   "scripts": {
     "android:add": "cap add android",
     "android:patch": "node scripts/patch-android.js",
-    "android:sync": "cap sync android"
+    "android:sync": "cap sync android",
+    "web:old": "node scripts/build-web.js"
   },
   "dependencies": {
     "@capacitor/android": "^9.0.0",
@@ -19,6 +20,8 @@
   "devDependencies": {
     "@capacitor/cli": "^9.0.0",
     "@resvg/resvg-js": "^2.6.2",
-    "dejavu-fonts-ttf": "^2.37.3"
+    "dejavu-fonts-ttf": "^2.37.3",
+    "esbuild": "^0.24.0",
+    "acorn": "^8.14.0"
   }
 }

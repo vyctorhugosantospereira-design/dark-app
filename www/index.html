@@ -41,7 +41,7 @@ textarea{resize:vertical;min-height:70px}
 label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
 .switch{position:relative;width:50px;height:30px;flex:none}
 .switch input{display:none}
-.switch i{position:absolute;inset:0;background:#3a3c43;border-radius:20px;transition:.2s}
+.switch i{position:absolute;top:0;right:0;bottom:0;left:0;background:#3a3c43;border-radius:20px;transition:.2s}
 .switch i:after{content:"";position:absolute;width:24px;height:24px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
 .switch input:checked+i{background:var(--ok)}.switch input:checked+i:after{left:23px}
 .list>div{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid var(--line)}
@@ -86,6 +86,8 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
 #pair h1{text-align:center;margin:0 0 6px}
 #pair p{color:var(--dim);text-align:center;margin:0 0 20px}
 .hidden{display:none!important}
+button:focus,input:focus,select:focus,textarea:focus,.switch input:focus+i{outline:3px solid #a78bfa;outline-offset:2px}
+#falhaBox{position:fixed;left:16px;right:16px;top:30%;background:#1e1f24;border:1px solid #3a3c43;border-radius:16px;padding:18px;color:#eee;font:16px sans-serif;text-align:center;z-index:99}
 body.naoAdm .adm{display:none!important}
 .dev{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
 .dev:last-child{border:0}
@@ -282,6 +284,22 @@ body.naoAdm .adm{display:none!important}
   </nav>
 </div>
 <div id="toast"></div>
+<script>
+// se o app não abrir em 6s (WebView da TV Box velho demais), mostra o que aconteceu em vez de tela preta
+(function () {
+  var erros = [];
+  window.addEventListener("error", function (e) { erros.push(String(e.message || e)); });
+  setTimeout(function () {
+    if (window.__darkOk) return;
+    var m = /Chrome\/(\d+)/.exec(navigator.userAgent), v = m ? m[1] : "?";
+    var d = document.createElement("div"); d.id = "falhaBox";
+    d.innerHTML = "<b>O app não conseguiu abrir</b><br><br>O navegador interno deste aparelho (Android System WebView) está na versão <b>" + v + "</b>." +
+      (Number(v) < 80 ? "<br>Atualiza o <b>Android System WebView</b> (ou o Google Chrome) pela Play Store da TV Box e abre o app de novo." : "") +
+      (erros.length ? "<br><br><small style='opacity:.6'>" + erros.slice(0, 2).join("<br>").replace(/</g, "&lt;") + "</small>" : "");
+    document.body.appendChild(d);
+  }, 6000);
+})();
+</script>
 <script src="app.js"></script>
 </body>
 </html>

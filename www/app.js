@@ -462,4 +462,5 @@ $("#tvSair").onclick = async () => {
   if (store.get("dark_tv") === "1") { if (!confirm("Desligar a ponte de casa nesta TV Box?")) return TV.status(); try { await N.call("DarkNative", "baseParar"); } catch (_) {} store.del("dark_tv"); }
   $("#tvBase").classList.add("hidden"); $("#pair").classList.remove("hidden");
 };
+window.__darkOk = true;
 (function boot() { const code = store.get("dark_code"); if (!code && store.get("dark_tv") === "1") return TV.status(); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();

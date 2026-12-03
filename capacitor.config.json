@@ -2,6 +2,12 @@
   "appId": "com.darkweaver.app",
   "appName": "Dark",
   "webDir": "www",
-  "android": { "backgroundColor": "#111214" },
-  "server": { "androidScheme": "https" }
+  "android": {
+    "backgroundColor": "#111214",
+    "minWebViewVersion": 55
+  },
+  "server": {
+    "androidScheme": "https",
+    "errorPath": "velho.html"
+  }
 }

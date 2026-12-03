@@ -54,6 +54,7 @@ jobs:
 
       - name: Criar projeto Android
         run: |
+          node scripts/build-web.js
           npx cap add android
           node scripts/patch-android.js
           npx cap sync android
