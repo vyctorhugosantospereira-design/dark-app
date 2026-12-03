@@ -406,4 +406,58 @@ $("#pairBtn").onclick = () => {
 };
 setInterval(() => { if (document.hidden || !Ponte.key) return; if (tab === "painel") loadStatus(); else if (tab === "musica") loadMusic(); }, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Ponte.key) { if (Date.now() - Ponte.lastRx > 60000) Ponte.listen(); go(tab); } });
-(function boot() { const code = store.get("dark_code"); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();
+// ================= TV BOX: ponte de casa por número curto =================
+const TV = {
+  timer: null, until: 0,
+  relay: () => String(window.DARK_RELAY || "https://ntfy.sh").replace(/\/+$/, ""),
+  async topics(code) { const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode("dark-base-pair-v1:" + code)))).map(x => x.toString(16).padStart(2, "0")).join(""); return { k: `dbp_${h.slice(0, 24)}_k`, c: `dbp_${h.slice(24, 48)}_c` }; },
+  show() { $("#pair").classList.add("hidden"); $("#tvBase").classList.remove("hidden"); },
+  stop() { clearInterval(this.timer); this.timer = null; },
+  async pair() {
+    this.stop(); this.show(); $("#tvOn").classList.add("hidden"); $("#tvPair").classList.remove("hidden");
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1e8).padStart(8, "0");
+    $("#tvCode").textContent = "…"; $("#tvPairMsg").textContent = "o número muda a cada 10 minutos";
+    try {
+      const kp = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, ["deriveBits"]);
+      const pub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+      const T = await this.topics(code), relay = this.relay(), t0 = Math.floor(Date.now() / 1000) - 5;
+      await fetch(`${relay}/${T.k}`, { method: "POST", body: JSON.stringify({ pub: b64u(pub) }) });
+      $("#tvCode").textContent = `!pc base ${code.slice(0, 4)} ${code.slice(4)}`;
+      this.until = Date.now() + 10 * 60e3;
+      this.timer = setInterval(async () => {
+        if (Date.now() > this.until) return this.pair();
+        try {
+          const lines = (await (await fetch(`${relay}/${T.c}/json?poll=1&since=${t0}`)).text()).split("\n").filter(Boolean);
+          for (const l of lines) {
+            const ev = JSON.parse(l); if (ev.event && ev.event !== "message") continue;
+            let j; try { j = JSON.parse(ev.message); } catch (_) { continue; } if (!j.pub || !j.box) continue;
+            const other = await crypto.subtle.importKey("raw", unb64u(j.pub), { name: "ECDH", namedCurve: "P-256" }, false, []);
+            const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: "ECDH", public: other }, kp.privateKey, 256));
+            const k = await crypto.subtle.importKey("raw", await crypto.subtle.digest("SHA-256", concat(bits, enc.encode("dark-base-pair-v1:" + code))), "AES-GCM", false, ["decrypt"]);
+            const box = unb64u(j.box); let cfg;
+            try { cfg = JSON.parse(dec.decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: box.subarray(0, 12), additionalData: enc.encode(T.c) }, k, box.subarray(12)))); } catch (_) { continue; }
+            this.stop();
+            if (!N.on()) { $("#tvPairMsg").textContent = "❌ isso só funciona no app instalado"; return; }
+            await N.call("DarkNative", "baseIniciar", { relay: cfg.relay, key: cfg.key, cmd: cfg.cmd, res: cfg.res });
+            store.set("dark_tv", "1"); toast("📡 pronto! esta TV Box agora é a ponte de casa", 5000);
+            return this.status();
+          }
+        } catch (_) {}
+      }, 3000);
+    } catch (e) { $("#tvPairMsg").textContent = "❌ " + (e.message || e); }
+  },
+  async status() {
+    this.stop(); this.show(); $("#tvPair").classList.add("hidden"); $("#tvOn").classList.remove("hidden");
+    const tick = async () => {
+      try { const r = await N.call("DarkNative", "baseStatus"); $("#tvStatus").innerHTML = r.ligado ? `<span class="listening">● ponte ligada</span>${r.conectado ? "" : " (reconectando…)"}${r.ultimoSinal ? "<br>último sinal pro PC: " + new Date(r.ultimoSinal).toLocaleString("pt-BR", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : ""}` : "⚫ ponte desligada"; } catch (_) { $("#tvStatus").textContent = "⚫ ponte desligada"; }
+    };
+    tick(); this.timer = setInterval(tick, 10000);
+  },
+};
+$("#tvBtn").onclick = () => { if (!N.on()) return toast("isso só funciona no app instalado na TV Box ou celular"); TV.pair(); };
+$("#tvSair").onclick = async () => {
+  TV.stop();
+  if (store.get("dark_tv") === "1") { if (!confirm("Desligar a ponte de casa nesta TV Box?")) return TV.status(); try { await N.call("DarkNative", "baseParar"); } catch (_) {} store.del("dark_tv"); }
+  $("#tvBase").classList.add("hidden"); $("#pair").classList.remove("hidden");
+};
+(function boot() { const code = store.get("dark_code"); if (!code && store.get("dark_tv") === "1") return TV.status(); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();

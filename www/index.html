@@ -107,6 +107,25 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
     <div style="height:12px"></div>
     <button class="btn p wide" id="pairBtn">Conectar</button>
     <p class="muted" id="pairMsg" style="margin-top:14px"></p>
+    <div style="height:18px"></div>
+    <button class="btn wide" id="tvBtn">📺 Usar como ponte de casa (TV Box)</button>
+    <p class="muted" style="margin-top:8px;font-size:13px">pra deixar este aparelho em casa e ligar teu PC de qualquer lugar</p>
+  </section>
+
+  <section id="tvBase" class="hidden" style="display:flex;flex-direction:column;justify-content:center;align-items:center;min-height:100%;padding:24px;text-align:center">
+    <div class="logo" style="width:84px;height:84px;font-size:40px;border-radius:24px;margin:0 auto 16px">D</div>
+    <h1 style="margin:0 0 8px">Ponte de casa</h1>
+    <div id="tvPair">
+      <p class="muted">No privado do Dark, manda:</p>
+      <div id="tvCode" style="font-size:44px;font-weight:800;letter-spacing:4px;margin:10px 0;font-variant-numeric:tabular-nums">…</div>
+      <p class="muted" id="tvPairMsg">o número muda a cada 10 minutos</p>
+    </div>
+    <div id="tvOn" class="hidden">
+      <p style="font-size:20px" id="tvStatus">…</p>
+      <p class="muted">pode deixar ligado assim. fala <b>liga o pc</b> pro Dark de qualquer lugar</p>
+    </div>
+    <div style="height:18px"></div>
+    <button class="btn" id="tvSair">Voltar</button>
   </section>
 
   <header id="hdr" class="hidden">

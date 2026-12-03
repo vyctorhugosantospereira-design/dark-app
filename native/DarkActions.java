@@ -107,6 +107,16 @@ public class DarkActions {
                 alvos.add(java.net.InetAddress.getByAddress(q));
             }
         } catch (Exception ignored) {}
+        // todas as redes do aparelho (Wi-Fi, cabo, TV Box): manda no broadcast de cada uma
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InterfaceAddress ia : ni.getInterfaceAddresses()) {
+                    java.net.InetAddress b = ia.getBroadcast();
+                    if (b != null && !alvos.contains(b)) alvos.add(b);
+                }
+            }
+        } catch (Exception ignored) {}
         try (java.net.DatagramSocket s = new java.net.DatagramSocket()) {
             s.setBroadcast(true);
             for (int vez = 0; vez < 3; vez++)

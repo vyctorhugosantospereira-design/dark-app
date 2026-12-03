@@ -17,6 +17,14 @@ if (!x.includes("<queries>")) x = x.replace("</manifest>", `    <queries>
 </manifest>`);
 if (!x.includes("DarkListenService")) x = x.replace("</application>", `        <service android:name=".DarkListenService" android:exported="false" android:foregroundServiceType="microphone" />
     </application>`);
+// TV Box: aparece na tela inicial da TV e instala em aparelho sem tela de toque
+if (!x.includes("android.software.leanback")) x = x.replace("<application", `<uses-feature android:name="android.software.leanback" android:required="false" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <application`);
+if (!x.includes("LEANBACK_LAUNCHER")) x = x.replace(/(<category android:name="android.intent.category.LAUNCHER"\s*\/>)/, `$1\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />`);
+if (!x.includes("android:banner")) x = x.replace("<application", `<application android:banner="@drawable/dark_banner"`);
 // celular de base ("ponte de casa"): serviço que fica ligado em casa pra mandar o sinal de ligar o PC + volta sozinho quando o celular reinicia
 if (!x.includes("DarkBaseService")) x = x.replace("</application>", `        <service android:name=".DarkBaseService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Ponte de casa: recebe o pedido criptografado de ligar o PC do dono e manda o Wake-on-LAN na rede local" />
@@ -63,6 +71,10 @@ for (const [d, w] of Object.entries(sizes)) {
   fs.writeFileSync(path.join(dir, "ic_launcher_round.png"), render(svg("round"), w));
   fs.writeFileSync(path.join(dir, "ic_launcher_foreground.png"), render(svg("square"), w));
 }
+// banner da tela inicial da TV (320x180)
+{ const dir = path.join(A, "res", "drawable-xhdpi"); fs.mkdirSync(dir, { recursive: true });
+  const ban = `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#8b5cf6"/><stop offset="1" stop-color="#1a0f3d"/></linearGradient></defs><rect width="320" height="180" fill="url(#g)"/><text x="160" y="112" font-family="DejaVu Sans" font-weight="bold" font-size="56" fill="#fff" text-anchor="middle">DARK</text></svg>`;
+  fs.writeFileSync(path.join(dir, "dark_banner.png"), render(ban, 320)); }
 fs.rmSync(path.join(A, "res", "mipmap-anydpi-v26"), { recursive: true, force: true }); // usa o ícone acima em todo Android
 // 3) cor de fundo da splash/barra
 const colors = path.join(A, "res", "values", "colors.xml");
