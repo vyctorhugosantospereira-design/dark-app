@@ -135,4 +135,55 @@ public class DarkNativePlugin extends Plugin {
         o.put("ouvido", DarkListenService.lastHeard);
         call.resolve(o);
     }
+
+    // ---------- ponte de casa (celular que fica em casa e liga o PC de qualquer lugar) ----------
+    @PluginMethod
+    public void baseIniciar(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notificacoes") != PermissionState.GRANTED) { requestPermissionForAlias("notificacoes", call, "permBase"); return; }
+        startBase(call);
+    }
+
+    @PermissionCallback
+    private void permBase(PluginCall call) { startBase(call); }
+
+    private void startBase(PluginCall call) {
+        try {
+            String key = call.getString("key", ""), cmd = call.getString("cmd", ""), res = call.getString("res", "");
+            if (key.isEmpty() || cmd.isEmpty() || res.isEmpty()) { call.reject("faltou o código da ponte"); return; }
+            getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).edit()
+                .putString("base_relay", call.getString("relay", "https://ntfy.sh"))
+                .putString("base_key", key).putString("base_cmd", cmd).putString("base_res", res)
+                .putBoolean("base_ligado", true).apply();
+            Context c = getContext();
+            c.stopService(new Intent(c, DarkBaseService.class));
+            Intent i = new Intent(c, DarkBaseService.class);
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            // pede pra não ser morto pela economia de bateria
+            try {
+                android.os.PowerManager pm = (android.os.PowerManager) c.getSystemService(Context.POWER_SERVICE);
+                if (Build.VERSION.SDK_INT >= 23 && !pm.isIgnoringBatteryOptimizations(c.getPackageName())) {
+                    Intent b = new Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, android.net.Uri.parse("package:" + c.getPackageName()));
+                    b.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); c.startActivity(b);
+                }
+            } catch (Exception ignored) {}
+            call.resolve();
+        } catch (Exception e) { call.reject("não consegui ligar a ponte: " + e.getMessage()); }
+    }
+
+    @PluginMethod
+    public void baseParar(PluginCall call) {
+        getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).edit().putBoolean("base_ligado", false).apply();
+        getContext().stopService(new Intent(getContext(), DarkBaseService.class));
+        call.resolve();
+    }
+
+    @PluginMethod
+    public void baseStatus(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("ligado", DarkBaseService.running);
+        o.put("conectado", DarkBaseService.conectado);
+        o.put("ultimoSinal", DarkBaseService.ultimoSinal);
+        o.put("salvo", getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).getBoolean("base_ligado", false));
+        call.resolve(o);
+    }
 }

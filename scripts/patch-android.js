@@ -6,7 +6,7 @@ const mf = path.join(A, "AndroidManifest.xml");
 let x = fs.readFileSync(mf, "utf8");
 for (const p of ["android.permission.INTERNET", "android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS",
   "com.android.alarm.permission.SET_ALARM", "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_MICROPHONE",
-  "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.ACCESS_WIFI_STATE", "android.permission.ACCESS_NETWORK_STATE", "android.permission.CHANGE_WIFI_MULTICAST_STATE", "android.permission.SCHEDULE_EXACT_ALARM", "android.permission.RECEIVE_BOOT_COMPLETED"])
+  "android.permission.POST_NOTIFICATIONS", "android.permission.WAKE_LOCK", "android.permission.ACCESS_WIFI_STATE", "android.permission.ACCESS_NETWORK_STATE", "android.permission.CHANGE_WIFI_MULTICAST_STATE", "android.permission.SCHEDULE_EXACT_ALARM", "android.permission.RECEIVE_BOOT_COMPLETED", "android.permission.FOREGROUND_SERVICE_SPECIAL_USE", "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"])
   if (!x.includes(`"${p}"`)) x = x.replace("</manifest>", `    <uses-permission android:name="${p}" />\n</manifest>`);
 if (!x.includes("<queries>")) x = x.replace("</manifest>", `    <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
@@ -16,6 +16,14 @@ if (!x.includes("<queries>")) x = x.replace("</manifest>", `    <queries>
     </queries>
 </manifest>`);
 if (!x.includes("DarkListenService")) x = x.replace("</application>", `        <service android:name=".DarkListenService" android:exported="false" android:foregroundServiceType="microphone" />
+    </application>`);
+// celular de base ("ponte de casa"): serviço que fica ligado em casa pra mandar o sinal de ligar o PC + volta sozinho quando o celular reinicia
+if (!x.includes("DarkBaseService")) x = x.replace("</application>", `        <service android:name=".DarkBaseService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Ponte de casa: recebe o pedido criptografado de ligar o PC do dono e manda o Wake-on-LAN na rede local" />
+        </service>
+        <receiver android:name=".DarkBootReceiver" android:exported="true">
+            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
     </application>`);
 fs.writeFileSync(mf, x);
 // código nativo do Dark (plugin + serviço de escuta)

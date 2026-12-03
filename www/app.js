@@ -119,7 +119,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadCasa(); } if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
+  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -264,7 +264,7 @@ async function loadPC() {
     if (!i) { $("#pcInfo").innerHTML = `ainda não tem o DarkPC no teu PC. manda <b>!pc</b> no privado do Dark e segue o passo a passo`; $("#pcBtns").style.opacity = .5; return; }
     $("#pcBtns").style.opacity = 1;
     $("#pcInfo").innerHTML = `${i.online ? '<span class="listening">● ligado</span>' : "⚫ desligado"}${i.nome ? " • " + esc(i.nome) : ""}${i.travado ? " • 🔒 travado" : ""}`;
-    pcApps = i.apps || []; renderPcApps();
+    pcApps = i.apps || []; renderPcApps(); renderBase(i);
     if (i.online && !pcApps.length) pcAcao("apps", "", true);
   } catch (e) { $("#pcInfo").textContent = "❌ " + e.message; }
 }
@@ -281,9 +281,32 @@ async function pcAcao(acao, arg = "", quiet = false) {
     if (r.apps) { pcApps = r.apps; renderPcApps(); }
     const extra = await runPhone(r.phone);
     if (!quiet) toast([r.reply, ...extra].join(" • "), 4500);
+    if (r.info) renderBase(r.info);
     if (r.info) $("#pcInfo").innerHTML = `${r.info.online ? '<span class="listening">● ligado</span>' : "⚫ desligado"}${r.info.nome ? " • " + esc(r.info.nome) : ""}${r.info.travado ? " • 🔒 travado" : ""}`;
   } catch (e) { if (!quiet) toast("❌ " + e.message); }
 }
+// 📡 ponte de casa: este celular fica em casa e manda o sinal de ligar quando você pede de longe
+function renderBase(i) {
+  if (!i) return;
+  const meios = [i.base ? `📡 celular de casa online${i.baseNome ? " (" + esc(i.baseNome) + ")" : ""}` : "📡 nenhum celular de casa online", i.tomada ? `🔌 tomada: ${esc(i.tomada)}` : ""].filter(Boolean);
+  $("#baseInfo").innerHTML = `Ligar de longe: ${meios.join(" • ")}${!i.base && !i.tomada ? " — usa um celular velho aqui embaixo, ou uma tomada inteligente/Alexa com <b>!pc tomada</b>" : ""}`;
+}
+async function baseStatus() {
+  if (!N.on()) { $("#baseTxt").textContent = "só funciona no app instalado no celular"; return; }
+  try { const r = await N.call("DarkNative", "baseStatus"); $("#optBase").checked = !!(r.ligado || r.salvo); $("#baseTxt").innerHTML = r.ligado ? `<span class="listening">● este celular é a ponte de casa</span>${r.conectado ? "" : " (reconectando…)"}${r.ultimoSinal ? " — último sinal " + new Date(r.ultimoSinal).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }) : ""}` : "liga isso num celular que fica em casa (Wi-Fi + carregador): aí dá pra ligar o PC de qualquer lugar"; } catch (_) {}
+}
+$("#optBase").onchange = async () => {
+  const on = $("#optBase").checked;
+  if (!N.on()) { $("#optBase").checked = false; return toast("isso só funciona no app instalado no celular"); }
+  try {
+    if (on) {
+      const r = await Ponte.send("pcBase", {}, { timeout: 25000 });
+      await N.call("DarkNative", "baseIniciar", { relay: r.base.relay, key: r.base.key, cmd: r.base.cmd, res: r.base.res });
+      toast("📡 pronto! deixa este celular em casa, no Wi-Fi e no carregador. se aparecer, permite rodar sem economia de bateria", 6000);
+    } else { await N.call("DarkNative", "baseParar"); toast("ponte de casa desligada"); }
+  } catch (e) { $("#optBase").checked = !on; toast("❌ " + (e.message || e)); }
+  setTimeout(() => { baseStatus(); loadPC(); }, 2500);
+};
 document.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => pcAcao(b.dataset.pc));
 $("#pcAbrir").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAcao("abrir", v); };
 $("#pcFechar").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAcao("fechar", v); };
