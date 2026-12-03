@@ -88,6 +88,13 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
 .hidden{display:none!important}
 .chip.sel{background:var(--acc);border-color:var(--acc);color:#fff}
 button.chip{color:inherit;margin:3px 4px 3px 0}
+.tvrow{margin:6px 0 14px}.tvrow h3{margin:0 16px 6px;font-size:16px}
+.tvscroll{display:flex;overflow-x:auto;padding:0 10px 4px;scrollbar-width:none}.tvscroll::-webkit-scrollbar{display:none}
+.tvscroll>button{flex:0 0 132px;display:flex;flex-direction:column;align-items:center;justify-content:center;margin:4px;padding:10px 6px;min-height:104px;background:var(--card,#1e1f24);border:1px solid var(--line,#2a2c31);border-radius:14px;color:inherit;font-size:13px;text-align:center}
+.tvscroll img,.tvscroll .sem{width:64px;height:44px;object-fit:contain;margin-bottom:6px}
+.tvscroll .sem{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:22px;color:#a78bfa}
+.tvhero{margin:8px 12px 14px;padding:22px 18px;border-radius:18px;background:linear-gradient(135deg,#7c3aed,#1a0f3d);color:#fff;border:0;width:calc(100% - 24px);text-align:left}
+.tvhero b{font-size:22px;display:block}.tvhero span{opacity:.8;font-size:13px}
 .tvgrade{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin:0 12px 12px}
 .tvgrade>button{display:flex;flex-direction:column;align-items:center;margin:4px;padding:10px 6px;background:var(--card,#1e1f24);border:1px solid var(--line,#2a2c31);border-radius:14px;color:inherit;font-size:13px;min-height:108px;position:relative}
 .tvgrade img,.tvgrade .sem{width:64px;height:44px;object-fit:contain;margin-bottom:6px}
@@ -223,20 +230,26 @@ body.naoAdm .adm{display:none!important}
     </section>
 
     <section data-tab="tv" class="hidden">
-      <div class="card">
-        <h2>TV ao vivo</h2>
-        <div class="chips" id="tvListas"></div>
-        <div class="row" style="margin-top:10px"><input id="tvBusca" placeholder="procurar canal (ex.: notícias, futura, pluto)"></div>
-        <div class="chips" id="tvGrupos" style="margin-top:8px"></div>
-        <div class="muted" id="tvMsg" style="margin-top:8px;font-size:13px">carregando…</div>
+      <div class="tabs" id="tvAbas" style="margin:0 12px 4px"><button class="btn sel" data-v="inicio">🏠 Início</button><button class="btn" data-v="canais">📺 Canais</button><button class="btn" data-v="addons">🧩 Addons</button></div>
+      <div id="tvInicio"></div>
+      <div id="tvCanais" class="hidden">
+        <div class="card">
+          <div class="chips" id="tvListas"></div>
+          <div class="row" style="margin-top:10px"><input id="tvBusca" placeholder="procurar canal (ex.: notícias, futura, pluto)"></div>
+          <div class="chips" id="tvGrupos" style="margin-top:8px"></div>
+          <div class="muted" id="tvMsg" style="margin-top:8px;font-size:13px">carregando…</div>
+        </div>
+        <div id="tvGrade" class="tvgrade"></div>
       </div>
-      <div id="tvGrade" class="tvgrade"></div>
-      <div class="card">
-        <h2>Adicionar lista</h2>
-        <div class="muted" style="font-size:13px;margin-bottom:8px">cola o link de uma lista M3U tua (ex.: da tua assinatura)</div>
-        <input id="tvNome" placeholder="nome da lista"><div style="height:8px"></div>
-        <input id="tvUrl" placeholder="https://…/lista.m3u"><div style="height:8px"></div>
-        <button class="btn p wide" id="tvAdd">Adicionar</button>
+      <div id="tvAddons" class="hidden">
+        <div class="card">
+          <h2>Instalar addon</h2>
+          <div class="muted" style="font-size:13px;margin-bottom:8px">cola o link do addon: uma lista <b>.m3u</b> ou um addon do Dark (<b>.json</b>)</div>
+          <input id="tvUrl" placeholder="https://…/addon.json ou lista.m3u"><div style="height:8px"></div>
+          <input id="tvNome" placeholder="nome (opcional)"><div style="height:8px"></div>
+          <button class="btn p wide" id="tvAdd">⬇️ Baixar e instalar</button>
+        </div>
+        <div class="card"><h2>Meus addons</h2><div class="list" id="tvAddonList"></div></div>
       </div>
       <video id="tvVideo" class="hidden" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>
     </section>

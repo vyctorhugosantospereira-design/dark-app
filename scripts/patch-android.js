@@ -13,6 +13,8 @@ if (!x.includes("<queries>")) x = x.replace("</manifest>", `    <queries>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
         <intent><action android:name="android.intent.action.SET_ALARM" /></intent>
+        <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="https" /></intent>
     </queries>
 </manifest>`);
 if (!x.includes("DarkListenService")) x = x.replace("</application>", `        <service android:name=".DarkListenService" android:exported="false" android:foregroundServiceType="microphone" />

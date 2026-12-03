@@ -226,4 +226,24 @@ public class DarkNativePlugin extends Plugin {
             call.resolve();
         } catch (Exception e) { call.reject("não consegui abrir o player: " + e.getMessage()); }
     }
+
+    // atalho do "Início" da TV: abre o app se estiver instalado (nome exato), senão abre o link (YouTube, site oficial ou Play Store)
+    @PluginMethod
+    public void abrirAtalho(PluginCall call) {
+        Context c = getContext();
+        String app = call.getString("app", ""), url = call.getString("url", "");
+        try {
+            if (!app.isEmpty()) {
+                PackageManager pm = c.getPackageManager();
+                for (String pkg : app.split(",")) {
+                    Intent li = pm.getLaunchIntentForPackage(pkg.trim());
+                    if (li == null) li = pm.getLeanbackLaunchIntentForPackage(pkg.trim());
+                    if (li != null) { li.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); c.startActivity(li); JSObject o = new JSObject(); o.put("como", "app"); call.resolve(o); return; }
+                }
+            }
+            if (url.isEmpty()) { call.reject("app não instalado"); return; }
+            Intent v = new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)); v.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(v); JSObject o = new JSObject(); o.put("como", "link"); call.resolve(o);
+        } catch (Exception e) { call.reject("não consegui abrir: " + e.getMessage()); }
+    }
 }

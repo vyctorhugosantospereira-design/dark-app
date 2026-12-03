@@ -463,16 +463,41 @@ $("#tvSair").onclick = async () => {
   if (store.get("dark_tv") === "1") { if (!confirm("Desligar a ponte de casa nesta TV Box?")) return TV.status(); try { await N.call("DarkNative", "baseParar"); } catch (_) {} store.del("dark_tv"); }
   $("#tvBase").classList.add("hidden"); $("#pair").classList.remove("hidden");
 };
-// ================= 📺 IPTV: listas M3U grátis + as tuas =================
+// ================= 📺 TV do Dark: addons (listas M3U, addons .json do Dark, atalhos) =================
+const ADDONS_PADRAO = [
+  { id: "futebol", nome: "⚽ Futebol grátis", desc: "jogos ao vivo de graça e legais", tipo: "atalhos", padrao: true, atalhos: [
+    { nome: "CazéTV", icone: "⚽", url: "https://www.youtube.com/@CazeTV/streams", desc: "jogos ao vivo no YouTube" },
+    { nome: "ge tv", icone: "🟢", url: "https://www.youtube.com/results?search_query=ge+tv+ao+vivo", desc: "Brasileirão e mais no YouTube" },
+    { nome: "Globoplay", icone: "▶️", app: "com.globo.globotv", url: "https://globoplay.globo.com", desc: "TV Globo ao vivo" },
+    { nome: "+SBT", icone: "📡", url: "https://play.google.com/store/search?q=%2BSBT&c=apps", desc: "SBT ao vivo" },
+  ] },
+  { id: "filmes", nome: "🎬 Filmes grátis", desc: "filmes e séries com anúncio, liberados", tipo: "atalhos", padrao: true, atalhos: [
+    { nome: "Pluto TV", icone: "🪐", app: "tv.pluto.android", url: "https://pluto.tv", desc: "canais de filme 24h" },
+    { nome: "Plex", icone: "🎞️", app: "com.plexapp.android", url: "https://watch.plex.tv", desc: "filmes sob demanda" },
+    { nome: "NetMovies", icone: "🍿", url: "https://www.netmovies.com.br", desc: "filmes dublados" },
+    { nome: "Mercado Play", icone: "🛒", url: "https://play.google.com/store/search?q=Mercado%20Play&c=apps", desc: "filmes e séries" },
+    { nome: "Libreflix", icone: "🇧🇷", url: "https://libreflix.org", desc: "cinema nacional" },
+    { nome: "Vix", icone: "📼", url: "https://vix.com", desc: "filmes e novelas" },
+  ] },
+  { id: "br", nome: "🇧🇷 Canais do Brasil", desc: "canais abertos e grátis (iptv-org)", tipo: "canais", padrao: true, url: "https://iptv-org.github.io/iptv/countries/br.m3u" },
+  { id: "pt", nome: "🌎 Português (mundo)", desc: "mais canais, mais instáveis", tipo: "canais", padrao: true, url: "https://iptv-org.github.io/iptv/languages/por.m3u" },
+];
 const TVI = {
-  LISTAS: [
-    { id: "br", nome: "🇧🇷 Brasil", url: "https://iptv-org.github.io/iptv/countries/br.m3u" },
-    { id: "pt", nome: "🌎 Português (mundo)", url: "https://iptv-org.github.io/iptv/languages/por.m3u" },
-  ],
-  canais: [], lista: "br", grupo: "", carregando: false,
-  minhas() { try { return JSON.parse(store.get("tv_listas") || "[]"); } catch (_) { return []; } },
-  favs() { try { return JSON.parse(store.get("tv_favs") || "[]"); } catch (_) { return []; } },
-  todas() { return [{ id: "fav", nome: "⭐ Favoritos" }, ...this.LISTAS, ...this.minhas()]; },
+  canais: [], lista: "br", grupo: "", vista: "inicio", cache: {},
+  _get(k, d) { try { return JSON.parse(store.get(k) || "null") ?? d; } catch (_) { return d; } },
+  instalados() {
+    let l = this._get("tv_addons", null);
+    if (!l) { // primeira vez: addons grátis + listas antigas viram addon
+      l = ADDONS_PADRAO.map(a => ({ id: a.id, on: true }));
+      for (const m of this._get("tv_listas", [])) l.push({ id: m.id, on: true, nome: m.nome.replace(/^📁\s*/, "📁 "), tipo: "canais", url: m.url, desc: "lista própria" });
+      store.set("tv_addons", JSON.stringify(l));
+    }
+    return l.map(x => ({ ...(ADDONS_PADRAO.find(a => a.id === x.id) || {}), ...x }));
+  },
+  salvar(l) { store.set("tv_addons", JSON.stringify(l.map(a => a.padrao ? { id: a.id, on: a.on } : a))); },
+  ativos(tipo) { return this.instalados().filter(a => a.on && (!tipo || a.tipo === tipo)); },
+  favs() { return this._get("tv_favs", []); },
+  todas() { return [{ id: "fav", nome: "⭐ Favoritos" }, ...this.ativos("canais")]; },
   // lê M3U: #EXTINF:-1 tvg-logo="…" group-title="…",Nome (720p) [Not 24/7] \n url
   parse(txt) {
     const out = []; let cur = null;
@@ -488,28 +513,72 @@ const TVI = {
         cur = { nome, logo: at("tvg-logo"), grupo: (at("group-title").split(";")[0] || "Outros").trim() || "Outros", q, instavel };
       } else if (!l.startsWith("#") && cur) { if (/^(https?|rtmp|rtsp):\/\//i.test(l)) out.push({ ...cur, url: l }); cur = null; }
     }
-    // mesmo canal em várias fontes: junta (o player tenta a próxima se uma cair)
     const by = new Map();
     for (const c of out) { const k = c.nome.toLowerCase(); const e = by.get(k); if (e) { if (!e.urls.includes(c.url)) e.urls.push(c.url); if (!e.logo) e.logo = c.logo; if (e.instavel && !c.instavel) e.instavel = false; } else by.set(k, { ...c, urls: [c.url] }); }
     return [...by.values()];
   },
   async baixar(url) {
     if (N.on()) { const r = await N.call("DarkNative", "baixarTexto", { url }); return r.texto; }
-    const r = await fetch(url); if (!r.ok) throw new Error("lista respondeu " + r.status); return r.text();
+    const r = await fetch(url); if (!r.ok) throw new Error("respondeu " + r.status); return r.text();
   },
+  // canais de um addon (com cache de 6h)
+  async canaisDe(a, force = false) {
+    if (a.canais) return this.parse(a.canais.map(c => `#EXTINF:-1 tvg-logo="${c.logo || ""}" group-title="${c.grupo || a.nome}",${c.nome}\n${c.url}`).join("\n"));
+    if (this.cache[a.id] && !force) return this.cache[a.id];
+    const ck = "tv_cache_" + a.id; let txt = null;
+    const c = this._get(ck, null); if (!force && c && Date.now() - c.t < 6 * 3600e3 && c.txt) txt = c.txt;
+    if (!txt) { txt = await this.baixar(a.url); store.set(ck, JSON.stringify({ t: Date.now(), txt: txt.length < 3e6 ? txt : "" })); }
+    return (this.cache[a.id] = this.parse(txt));
+  },
+  // ---------- vistas ----------
+  ver(v) {
+    this.vista = v;
+    document.querySelectorAll("#tvAbas button").forEach(b => b.classList.toggle("sel", b.dataset.v === v));
+    $("#tvInicio").classList.toggle("hidden", v !== "inicio"); $("#tvCanais").classList.toggle("hidden", v !== "canais"); $("#tvAddons").classList.toggle("hidden", v !== "addons");
+    if (v === "inicio") this.inicio(); if (v === "canais") (this.canais.length ? this.render() : this.carregar(this.lista)); if (v === "addons") this.renderAddons();
+  },
+  abrir() { this.ver(this.vista); },
+  tile(o, i, tipo) { return `<button data-${tipo}="${i}">${o.logo ? `<img src="${esc(o.logo)}" loading="lazy" onerror="this.outerHTML='<div class=sem>${esc(o.nome.slice(0, 2).toUpperCase())}</div>'">` : `<div class="sem">${esc(o.icone || o.nome.slice(0, 2).toUpperCase())}</div>`}<span>${esc(o.nome)}</span>${o.desc ? `<small style="opacity:.55;font-size:11px">${esc(o.desc)}</small>` : ""}</button>`; },
+  async inicio() {
+    const el = $("#tvInicio"); const ult = store.get("tv_ultimo");
+    const rows = []; const acoes = [];
+    const at = this.ativos("atalhos");
+    for (const a of at) { const ini = acoes.length; acoes.push(...a.atalhos.map(x => ({ t: "atalho", x }))); rows.push(`<div class="tvrow"><h3>${esc(a.nome)}</h3><div class="tvscroll">${a.atalhos.map((x, k) => this.tile(x, ini + k, "a")).join("")}</div></div>`); }
+    const fav = this.favs(); if (fav.length) { const ini = acoes.length; acoes.push(...fav.map((c, k) => ({ t: "canal", lista: fav, i: k }))); rows.splice(at.length ? 1 : 0, 0, `<div class="tvrow"><h3>⭐ Favoritos</h3><div class="tvscroll">${fav.map((c, k) => this.tile(c, ini + k, "a")).join("")}</div></div>`); }
+    el.innerHTML = `<button class="tvhero" data-a="-1"><b>${ult ? "▶ Continuar: " + esc(ult) : "📺 TV do Dark"}</b><span>${ult ? "último canal que você viu" : "futebol, filmes e canais grátis — instala mais addons na aba 🧩"}</span></button>` + rows.join("") + `<div class="muted" id="tvIniMsg" style="margin:0 16px">carregando canais…</div>`;
+    const liga = () => el.querySelectorAll("[data-a]").forEach(b => b.onclick = () => { const n = Number(b.dataset.a); if (n < 0) return ult ? this.porNome(ult) : this.ver("canais"); const o = acoes[n]; if (!o) return; o.t === "atalho" ? this.atalho(o.x) : this.tocar(o.lista, o.i); });
+    liga();
+    // fileiras por categoria dos addons de canais
+    const cats = [["🎬 Filmes 24h", /filme|movie|cine/i], ["📰 Notícias", /news|not[ií]c/i], ["🧒 Infantil", /kids|infantil|anima/i], ["⚽ Esportes", /sport|esporte/i], ["🎵 Música", /music|m[uú]sica/i], ["📺 TV aberta", /general|geral|entretenimento|entertainment/i]];
+    let todos = [];
+    for (const a of this.ativos("canais")) { try { todos = todos.concat((await this.canaisDe(a)).map(c => ({ ...c, _a: a.id }))); } catch (_) {} }
+    if (this.vista !== "inicio") return;
+    const extra = [];
+    for (const [t, rx] of cats) {
+      const l = todos.filter(c => rx.test(c.grupo) || (t.includes("Filmes") && rx.test(c.nome))).sort((x, y) => (x.instavel - y.instavel) || (!!y.logo - !!x.logo)).slice(0, 30);
+      if (!l.length) continue; const ini = acoes.length; acoes.push(...l.map((c, k) => ({ t: "canal", lista: l, i: k })));
+      extra.push(`<div class="tvrow"><h3>${t}</h3><div class="tvscroll">${l.map((c, k) => this.tile(c, ini + k, "a")).join("")}</div></div>`);
+    }
+    const m = $("#tvIniMsg"); if (m) m.outerHTML = extra.join("") || `<div class="muted" style="margin:0 16px">${todos.length ? "" : "sem addon de canais ligado"}</div>`;
+    liga();
+  },
+  async atalho(x) {
+    toast("abrindo " + x.nome + "…");
+    if (N.on()) { try { await N.call("DarkNative", "abrirAtalho", { app: x.app || "", url: x.url || "" }); } catch (e) { toast("❌ " + (e.message || e)); } }
+    else window.open(x.url, "_blank");
+    return `📺 abrindo ${x.nome}`;
+  },
+  // ---------- canais ----------
   async carregar(id, force = false) {
     this.lista = id; this.grupo = "";
     if (id === "fav") { this.canais = this.favs(); return this.render(); }
-    const L = this.todas().find(x => x.id === id); if (!L) return;
-    const ck = "tv_cache_" + id; let txt = null;
-    try { const c = JSON.parse(store.get(ck) || "null"); if (!force && c && Date.now() - c.t < 6 * 3600e3) txt = c.txt; } catch (_) {}
-    $("#tvMsg").textContent = "carregando " + L.nome + "…"; $("#tvGrade").innerHTML = "";
-    try { if (!txt) { txt = await this.baixar(L.url); store.set(ck, JSON.stringify({ t: Date.now(), txt: txt.length < 3e6 ? txt : "" })); } }
-    catch (e) { $("#tvMsg").textContent = "❌ não consegui baixar a lista: " + (e.message || e); this.canais = []; return this.render(true); }
-    this.canais = this.parse(txt); this.render();
+    const a = this.todas().find(x => x.id === id); if (!a) { const p = this.ativos("canais")[0]; if (p && p.id !== id) return this.carregar(p.id); this.canais = []; return this.render(); }
+    $("#tvMsg").textContent = "carregando " + a.nome + "…"; $("#tvGrade").innerHTML = "";
+    try { this.canais = await this.canaisDe(a, force); } catch (e) { $("#tvMsg").textContent = "❌ não consegui baixar: " + (e.message || e); this.canais = []; return this.render(true); }
+    this.render();
   },
   visiveis() {
-    const q = $("#tvBusca").value.trim().toLowerCase(); const n = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+    const q = $("#tvBusca").value.trim().toLowerCase(); const n = s => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
     return this.canais.filter(c => (!this.grupo || c.grupo === this.grupo) && (!q || n(c.nome + " " + c.grupo).includes(n(q))));
   },
   render(semMsg) {
@@ -533,7 +602,7 @@ const TVI = {
   favoritar(c) {
     let f = this.favs(); const k = c.nome.toLowerCase();
     if (f.some(x => x.nome.toLowerCase() === k)) { f = f.filter(x => x.nome.toLowerCase() !== k); toast("tirei dos favoritos"); }
-    else { f.push(c); toast("⭐ " + c.nome + " nos favoritos"); }
+    else { f.push({ nome: c.nome, logo: c.logo, grupo: c.grupo, q: c.q, instavel: c.instavel, urls: c.urls }); toast("⭐ " + c.nome + " nos favoritos"); }
     store.set("tv_favs", JSON.stringify(f.slice(-200))); if (this.lista === "fav") this.canais = f; this.render();
   },
   async tocar(lista, i) {
@@ -547,24 +616,53 @@ const TVI = {
     const v = $("#tvVideo"); v.classList.remove("hidden"); v.src = c.urls[0]; v.play().catch(() => {}); toast("📺 " + c.nome); return `📺 colocando ${c.nome}`;
   },
   async porNome(nome) {
-    const n = s => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
+    const n = s => String(s).normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9+ ]/g, " ").replace(/\s+/g, " ").trim();
     const q = n(nome); if (!q) return "📺 qual canal?";
-    let pool = [...this.favs(), ...this.canais];
-    if (!pool.length || !pool.some(c => n(c.nome).includes(q))) { try { await this.carregar(this.lista === "fav" ? "br" : this.lista); } catch (_) {} pool = [...this.favs(), ...this.canais]; }
-    const score = c => { const x = n(c.nome); return x === q ? 100 : x.startsWith(q) ? 80 : (" " + x + " ").includes(" " + q + " ") ? 60 : x.includes(q) ? 40 : 0; };
-    let best = null, bs = 0; for (const c of pool) { const sc = score(c) - (c.instavel ? 5 : 0); if (sc > bs) { bs = sc; best = c; } }
-    if (!best) return `📺 não achei o canal "${nome}" nas listas`;
-    const lista = this.canais.includes(best) ? this.canais : [best];
-    return this.tocar(lista, lista.indexOf(best));
+    const sc = x => { x = n(x); const xs = x.replace(/ /g, ""), qs = q.replace(/ /g, ""); return x === q || xs === qs ? 100 : x.startsWith(q) || xs.startsWith(qs) ? 80 : (" " + x + " ").includes(" " + q + " ") ? 60 : x.includes(q) || xs.includes(qs) ? 40 : 0; };
+    let ba = null, bas = 0; for (const a of this.ativos("atalhos")) for (const x of a.atalhos) { const s = sc(x.nome); if (s > bas) { bas = s; ba = x; } }
+    if (ba && bas >= 80) return this.atalho(ba);
+    let pool = [...this.favs()]; for (const a of this.ativos("canais")) { try { pool = pool.concat(await this.canaisDe(a)); } catch (_) {} }
+    let best = null, bs = 0; for (const c of pool) { const s = sc(c.nome) - (c.instavel ? 5 : 0); if (s > bs) { bs = s; best = c; } }
+    if (ba && bas >= bs) return this.atalho(ba);
+    if (!best) return `📺 não achei "${nome}" nos addons`;
+    const lista = pool.filter(c => c.grupo === best.grupo); return this.tocar(lista, lista.indexOf(best));
   },
-  abrir() { if (!this.canais.length && !this.carregando) this.carregar(this.lista); else this.render(); },
+  // ---------- addons ----------
+  renderAddons() {
+    const l = this.instalados();
+    $("#tvAddonList").innerHTML = l.map((a, i) => `<div style="align-items:center"><span style="flex:1"><b>${esc(a.nome || a.id)}</b><br><small class="muted">${esc(a.desc || (a.tipo === "canais" ? "canais" : "atalhos"))}${a.versao ? " • v" + esc(a.versao) : ""}${a.padrao ? " • já vem no Dark" : ""}</small></span>${a.url && !a.padrao ? `<button class="btn" data-up="${i}" title="atualizar">🔄</button>` : ""}${!a.padrao ? `<button class="btn" data-rm="${i}" title="remover">🗑️</button>` : ""}<label class="switch"><input type="checkbox" data-on="${i}" ${a.on ? "checked" : ""}><i></i></label></div>`).join("");
+    $("#tvAddonList").querySelectorAll("[data-on]").forEach(x => x.onchange = () => { const l = this.instalados(); l[x.dataset.on].on = x.checked; this.salvar(l); toast(x.checked ? "addon ligado" : "addon desligado"); });
+    $("#tvAddonList").querySelectorAll("[data-rm]").forEach(x => x.onclick = () => { const l = this.instalados(); const a = l[x.dataset.rm]; if (!confirm(`Remover o addon ${a.nome}?`)) return; l.splice(x.dataset.rm, 1); this.salvar(l); store.del("tv_cache_" + a.id); delete this.cache[a.id]; if (this.lista === a.id) { this.lista = "br"; this.canais = []; } this.renderAddons(); toast("addon removido"); });
+    $("#tvAddonList").querySelectorAll("[data-up]").forEach(x => x.onclick = () => busy(x, async () => { const l = this.instalados(); const a = l[x.dataset.up]; const novo = await this.instalarDe(a.url, a.nome, a.id); toast(`🔄 ${novo.nome} atualizado`); }).catch(() => {}));
+  },
+  // baixa e instala: .m3u vira addon de canais; .json é um addon do Dark {nome, versao, desc, icone, m3u?, canais?, atalhos?}
+  async instalarDe(url, nome = "", id = "") {
+    const txt = await this.baixar(url); let a;
+    if (/^\s*#EXTM3U|#EXTINF/i.test(txt)) { const n = this.parse(txt).length; if (!n) throw new Error("lista sem canais"); a = { nome: nome || "📁 " + (url.split("/").pop().replace(/\?.*$/, "") || "Lista"), tipo: "canais", url, desc: `lista M3U • ${n} canais` }; }
+    else {
+      let j; try { j = JSON.parse(txt); } catch (_) { throw new Error("esse link não é um addon (.json do Dark) nem lista .m3u"); }
+      if (!j || !j.nome) throw new Error("addon sem nome");
+      const at = Array.isArray(j.atalhos) ? j.atalhos.filter(x => x && x.nome && /^https?:\/\//i.test(x.url || "")).slice(0, 60).map(x => ({ nome: String(x.nome).slice(0, 40), icone: String(x.icone || "").slice(0, 4), url: x.url, app: String(x.app || "").replace(/[^\w.,]/g, ""), desc: String(x.desc || "").slice(0, 60) })) : [];
+      const cn = Array.isArray(j.canais) ? j.canais.filter(x => x && x.nome && /^(https?|rtmp|rtsp):\/\//i.test(x.url || "")).slice(0, 3000) : null;
+      if (j.m3u && /^https?:\/\//i.test(j.m3u)) a = { nome: j.nome, tipo: "canais", url: j.m3u, desc: j.desc || "", versao: j.versao || "", fonte: url };
+      else if (cn && cn.length) a = { nome: j.nome, tipo: "canais", canais: cn, desc: j.desc || `${cn.length} canais`, versao: j.versao || "", url };
+      else if (at.length) a = { nome: j.nome, tipo: "atalhos", atalhos: at, desc: j.desc || "", versao: j.versao || "", url };
+      else throw new Error("addon vazio");
+      a.nome = String(a.nome).slice(0, 40);
+    }
+    const l = this.instalados(); const ex = id ? l.findIndex(x => x.id === id) : l.findIndex(x => !x.padrao && (x.url === url || x.fonte === url));
+    a.id = ex >= 0 ? l[ex].id : "a" + Date.now(); a.on = true; a.url = a.url || url;
+    if (ex >= 0) l[ex] = a; else l.push(a);
+    store.del("tv_cache_" + a.id); delete this.cache[a.id]; this.salvar(l); this.renderAddons();
+    return a;
+  },
 };
+document.querySelectorAll("#tvAbas button").forEach(b => b.onclick = () => TVI.ver(b.dataset.v));
 $("#tvBusca").oninput = () => TVI.render();
-$("#tvAdd").onclick = () => {
-  const nome = $("#tvNome").value.trim() || "Minha lista", url = $("#tvUrl").value.trim();
+$("#tvAdd").onclick = () => busy($("#tvAdd"), async () => {
+  const url = $("#tvUrl").value.trim(), nome = $("#tvNome").value.trim();
   if (!/^https?:\/\//i.test(url)) return toast("cola um link começando com http");
-  const m = TVI.minhas(); const id = "m" + Date.now(); m.push({ id, nome: "📁 " + nome, url, minha: true }); store.set("tv_listas", JSON.stringify(m));
-  $("#tvNome").value = ""; $("#tvUrl").value = ""; toast("lista adicionada"); TVI.carregar(id);
-};
+  const a = await TVI.instalarDe(url, nome); $("#tvUrl").value = ""; $("#tvNome").value = ""; toast(`🧩 addon ${a.nome} instalado`, 3500);
+}).catch(() => {});
 window.__darkOk = true;
 (function boot() { const code = store.get("dark_code"); if (!code && store.get("dark_tv") === "1") return TV.status(); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();
