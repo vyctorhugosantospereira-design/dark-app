@@ -246,4 +246,30 @@ public class DarkNativePlugin extends Plugin {
             c.startActivity(v); JSObject o = new JSObject(); o.put("como", "link"); call.resolve(o);
         } catch (Exception e) { call.reject("não consegui abrir: " + e.getMessage()); }
     }
+
+    // addon .zip: baixa e lê os arquivos de texto (nada é executado nem gravado)
+    @PluginMethod
+    public void baixarZip(PluginCall call) {
+        final String url = call.getString("url", "");
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                String u = url; int redir = 0;
+                while (true) {
+                    c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                    c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setInstanceFollowRedirects(false);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) Dark");
+                    int code = c.getResponseCode();
+                    if (code >= 300 && code < 400 && c.getHeaderField("Location") != null && redir++ < 5) { u = new java.net.URL(new java.net.URL(u), c.getHeaderField("Location")).toString(); c.disconnect(); continue; }
+                    if (code != 200) { call.reject("o link respondeu " + code); return; }
+                    break;
+                }
+                java.util.Map<String, String> arq = DarkZip.ler(new java.io.BufferedInputStream(c.getInputStream()));
+                JSObject files = new JSObject(); com.getcapacitor.JSArray outros = new com.getcapacitor.JSArray();
+                for (java.util.Map.Entry<String, String> e : arq.entrySet()) { if (e.getValue() == null) outros.put(e.getKey()); else files.put(e.getKey(), e.getValue()); }
+                JSObject o = new JSObject(); o.put("arquivos", files); o.put("outros", outros); call.resolve(o);
+            } catch (Exception e) { call.reject("não consegui abrir o zip: " + e.getMessage()); }
+            finally { if (c != null) c.disconnect(); }
+        }).start();
+    }
 }

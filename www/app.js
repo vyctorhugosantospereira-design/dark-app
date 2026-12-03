@@ -524,6 +524,7 @@ const TVI = {
   // canais de um addon (com cache de 6h)
   async canaisDe(a, force = false) {
     if (a.canais) return this.parse(a.canais.map(c => `#EXTINF:-1 tvg-logo="${c.logo || ""}" group-title="${c.grupo || a.nome}",${c.nome}\n${c.url}`).join("\n"));
+    if (a.m3uTexto) return (this.cache[a.id] = this.parse(a.m3uTexto));
     if (this.cache[a.id] && !force) return this.cache[a.id];
     const ck = "tv_cache_" + a.id; let txt = null;
     const c = this._get(ck, null); if (!force && c && Date.now() - c.t < 6 * 3600e3 && c.txt) txt = c.txt;
@@ -628,32 +629,93 @@ const TVI = {
     const lista = pool.filter(c => c.grupo === best.grupo); return this.tocar(lista, lista.indexOf(best));
   },
   // ---------- addons ----------
+  repos() { return this._get("tv_repos", []); },
+  renderRepos() {
+    const rs = this.repos(), inst = this.instalados();
+    $("#tvRepoList").innerHTML = rs.length ? rs.map((r, i) => `<div style="flex-direction:column;align-items:stretch"><div style="display:flex;align-items:center"><span style="flex:1"><b>📦 ${esc(r.nome)}</b><br><small class="muted">${esc(r.desc || "")} • ${r.addons.length} addon${r.addons.length === 1 ? "" : "s"}</small></span><button class="btn" data-rup="${i}" title="atualizar">🔄</button><button class="btn" data-rrm="${i}" title="remover">🗑️</button></div>${r.addons.map((x, k) => { const ja = inst.some(a => (x.url && (a.url === x.url || a.fonte === x.url)) || (a.repo === r.id && a.nome === String(x.nome).slice(0, 40))); return `<div style="display:flex;align-items:center;margin:6px 0 0 14px"><span style="flex:1">${esc(x.nome || "addon")}<br><small class="muted">${esc(x.desc || "")}</small></span>${ja ? `<small class="muted">instalado ✓</small>` : `<button class="btn p" data-rin="${i}:${k}">Instalar</button>`}</div>`; }).join("")}</div>`).join("") : `<div class="muted">nenhum repositório ainda — instala um pelo link aqui em cima</div>`;
+    $("#tvRepoList").querySelectorAll("[data-rin]").forEach(b => b.onclick = () => busy(b, async () => { const [i, k] = b.dataset.rin.split(":").map(Number); const r = this.repos()[i]; const x = r.addons[k]; const a = x.url ? await this.instalarDe(x.url, "", "", r.id) : this.instalarObj(x, r.url + "#" + k, "", r.id); toast(`🧩 ${a.nome} instalado`); this.renderRepos(); }).catch(() => {}));
+    $("#tvRepoList").querySelectorAll("[data-rrm]").forEach(b => b.onclick = () => { const rs = this.repos(); if (!confirm(`Remover o repositório ${rs[b.dataset.rrm].nome}? (os addons que você instalou dele continuam)`)) return; rs.splice(b.dataset.rrm, 1); store.set("tv_repos", JSON.stringify(rs)); this.renderRepos(); });
+    $("#tvRepoList").querySelectorAll("[data-rup]").forEach(b => b.onclick = () => busy(b, async () => { const r = this.repos()[b.dataset.rup]; await this.instalarDe(r.url); toast("🔄 repositório atualizado"); }).catch(() => {}));
+  },
   renderAddons() {
+    this.renderRepos();
     const l = this.instalados();
     $("#tvAddonList").innerHTML = l.map((a, i) => `<div style="align-items:center"><span style="flex:1"><b>${esc(a.nome || a.id)}</b><br><small class="muted">${esc(a.desc || (a.tipo === "canais" ? "canais" : "atalhos"))}${a.versao ? " • v" + esc(a.versao) : ""}${a.padrao ? " • já vem no Dark" : ""}</small></span>${a.url && !a.padrao ? `<button class="btn" data-up="${i}" title="atualizar">🔄</button>` : ""}${!a.padrao ? `<button class="btn" data-rm="${i}" title="remover">🗑️</button>` : ""}<label class="switch"><input type="checkbox" data-on="${i}" ${a.on ? "checked" : ""}><i></i></label></div>`).join("");
     $("#tvAddonList").querySelectorAll("[data-on]").forEach(x => x.onchange = () => { const l = this.instalados(); l[x.dataset.on].on = x.checked; this.salvar(l); toast(x.checked ? "addon ligado" : "addon desligado"); });
     $("#tvAddonList").querySelectorAll("[data-rm]").forEach(x => x.onclick = () => { const l = this.instalados(); const a = l[x.dataset.rm]; if (!confirm(`Remover o addon ${a.nome}?`)) return; l.splice(x.dataset.rm, 1); this.salvar(l); store.del("tv_cache_" + a.id); delete this.cache[a.id]; if (this.lista === a.id) { this.lista = "br"; this.canais = []; } this.renderAddons(); toast("addon removido"); });
     $("#tvAddonList").querySelectorAll("[data-up]").forEach(x => x.onclick = () => busy(x, async () => { const l = this.instalados(); const a = l[x.dataset.up]; const novo = await this.instalarDe(a.url, a.nome, a.id); toast(`🔄 ${novo.nome} atualizado`); }).catch(() => {}));
   },
-  // baixa e instala: .m3u vira addon de canais; .json é um addon do Dark {nome, versao, desc, icone, m3u?, canais?, atalhos?}
-  async instalarDe(url, nome = "", id = "") {
-    const txt = await this.baixar(url); let a;
-    if (/^\s*#EXTM3U|#EXTINF/i.test(txt)) { const n = this.parse(txt).length; if (!n) throw new Error("lista sem canais"); a = { nome: nome || "📁 " + (url.split("/").pop().replace(/\?.*$/, "") || "Lista"), tipo: "canais", url, desc: `lista M3U • ${n} canais` }; }
-    else {
-      let j; try { j = JSON.parse(txt); } catch (_) { throw new Error("esse link não é um addon (.json do Dark) nem lista .m3u"); }
-      if (!j || !j.nome) throw new Error("addon sem nome");
-      const at = Array.isArray(j.atalhos) ? j.atalhos.filter(x => x && x.nome && /^https?:\/\//i.test(x.url || "")).slice(0, 60).map(x => ({ nome: String(x.nome).slice(0, 40), icone: String(x.icone || "").slice(0, 4), url: x.url, app: String(x.app || "").replace(/[^\w.,]/g, ""), desc: String(x.desc || "").slice(0, 60) })) : [];
-      const cn = Array.isArray(j.canais) ? j.canais.filter(x => x && x.nome && /^(https?|rtmp|rtsp):\/\//i.test(x.url || "")).slice(0, 3000) : null;
-      if (j.m3u && /^https?:\/\//i.test(j.m3u)) a = { nome: j.nome, tipo: "canais", url: j.m3u, desc: j.desc || "", versao: j.versao || "", fonte: url };
-      else if (cn && cn.length) a = { nome: j.nome, tipo: "canais", canais: cn, desc: j.desc || `${cn.length} canais`, versao: j.versao || "", url };
-      else if (at.length) a = { nome: j.nome, tipo: "atalhos", atalhos: at, desc: j.desc || "", versao: j.versao || "", url };
-      else throw new Error("addon vazio");
-      a.nome = String(a.nome).slice(0, 40);
+  // lê um .zip: no app quem abre é o Android (DarkZip); no navegador, o próprio JS
+  async lerZip(url) {
+    if (N.on()) { const r = await N.call("DarkNative", "baixarZip", { url }); return { arquivos: r.arquivos || {}, outros: r.outros || [] }; }
+    const r = await fetch(url); if (!r.ok) throw new Error("o link respondeu " + r.status);
+    const buf = new Uint8Array(await r.arrayBuffer()), dv = new DataView(buf.buffer);
+    let e = -1; for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { e = i; break; }
+    if (e < 0) throw new Error("isso não é um .zip válido");
+    const n = dv.getUint16(e + 10, true); let p = dv.getUint32(e + 16, true); const arquivos = {}, outros = [];
+    if (n > 300) throw new Error("zip com arquivos demais");
+    for (let k = 0; k < n; k++) {
+      const met = dv.getUint16(p + 10, true), csz = dv.getUint32(p + 20, true), usz = dv.getUint32(p + 24, true), nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), off = dv.getUint32(p + 42, true);
+      const nome = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nl)).replace(/\\/g, "/").replace(/^\/+/, ""); p += 46 + nl + xl + cl;
+      if (nome.endsWith("/") || nome.includes("..")) continue;
+      if (!/\.(json|m3u8?|txt|xml|py|md)$/i.test(nome)) { outros.push(nome); continue; }
+      if (usz > 3 * 1024 * 1024) throw new Error("arquivo grande demais no zip: " + nome);
+      const ini = off + 30 + dv.getUint16(off + 26, true) + dv.getUint16(off + 28, true); const raw = buf.subarray(ini, ini + csz);
+      const dados = met === 0 ? raw : new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).arrayBuffer());
+      arquivos[nome] = new TextDecoder().decode(dados);
     }
+    return { arquivos, outros };
+  },
+  // instala a partir de um link: .zip, .m3u, addon .json ou repositório .json
+  async instalarDe(url, nome = "", id = "", repo = "") {
+    if (/\.zip(\?|#|$)/i.test(url)) {
+      const { arquivos, outros } = await this.lerZip(url);
+      const nomes = [...Object.keys(arquivos), ...outros];
+      if (nomes.some(f => /(^|\/)addon\.xml$/i.test(f)) || nomes.some(f => /\.pyc?$/i.test(f))) throw new Error("isso é addon do Kodi (feito em Python): só roda dentro do Kodi, não no Dark");
+      const pega = rx => Object.keys(arquivos).filter(f => rx.test(f)).sort((x, y) => x.split("/").length - y.split("/").length)[0];
+      const fj = pega(/(^|\/)(addon|repo|repositorio)\.json$/i) || pega(/\.json$/i);
+      if (fj) {
+        let j; try { j = JSON.parse(arquivos[fj]); } catch (_) { throw new Error(fj + " dentro do zip está com erro"); }
+        if (j && j.m3u && !/^https?:\/\//i.test(j.m3u)) { const base = fj.includes("/") ? fj.slice(0, fj.lastIndexOf("/") + 1) : ""; const t = arquivos[base + j.m3u] ?? arquivos[j.m3u]; if (t == null) throw new Error("o zip não tem o arquivo " + j.m3u); j = { ...j, m3u: undefined, m3uTexto: t }; }
+        return this.instalarObj(j, url, nome, repo, id);
+      }
+      const fm = pega(/\.m3u8?$/i); if (fm) return this.instalarObj({ nome: nome || "📁 " + fm.split("/").pop(), m3uTexto: arquivos[fm] }, url, nome, repo, id);
+      throw new Error("o zip não tem addon.json nem lista .m3u");
+    }
+    const txt = await this.baixar(url);
+    if (/^\s*#EXTM3U|#EXTINF/i.test(txt)) { const n = this.parse(txt).length; if (!n) throw new Error("lista sem canais"); return this.salvarAddon({ nome: nome || "📁 " + (url.split("/").pop().replace(/\?.*$/, "") || "Lista"), tipo: "canais", url, desc: `lista M3U • ${n} canais`, repo }, url, id); }
+    let j; try { j = JSON.parse(txt); } catch (_) { if (/<addon[\s>]/i.test(txt)) throw new Error("isso é addon/repositório do Kodi: só roda dentro do Kodi, não no Dark"); throw new Error("esse link não é addon (.json/.zip), repositório nem lista .m3u"); }
+    return this.instalarObj(j, url, nome, repo, id);
+  },
+  // objeto já lido: repositório {repositorio, addons:[…]} ou addon {nome, m3u|m3uTexto|canais|atalhos}
+  instalarObj(j, url, nome = "", repo = "", id = "") {
+    if (!j || typeof j !== "object") throw new Error("addon inválido");
+    if (j.repositorio || Array.isArray(j.addons)) {
+      const addons = (j.addons || []).filter(x => x && (x.url ? /^https?:\/\//i.test(x.url) : x.nome)).slice(0, 100).map(x => x.url ? { nome: String(x.nome || x.url.split("/").pop()).slice(0, 40), desc: String(x.desc || "").slice(0, 80), url: x.url } : x);
+      if (!addons.length) throw new Error("repositório vazio");
+      const rs = this.repos(); const ex = rs.findIndex(r => r.url === url);
+      const r = { id: ex >= 0 ? rs[ex].id : "r" + Date.now(), nome: String(j.repositorio || j.nome || "Repositório").slice(0, 40), desc: String(j.desc || "").slice(0, 80), url, addons };
+      if (ex >= 0) rs[ex] = r; else rs.push(r); store.set("tv_repos", JSON.stringify(rs)); this.renderAddons();
+      return { nome: "repositório " + r.nome, repo: true };
+    }
+    if (!j.nome && !nome) throw new Error("addon sem nome");
+    const at = Array.isArray(j.atalhos) ? j.atalhos.filter(x => x && x.nome && /^https?:\/\//i.test(x.url || "")).slice(0, 60).map(x => ({ nome: String(x.nome).slice(0, 40), icone: String(x.icone || "").slice(0, 4), url: x.url, app: String(x.app || "").replace(/[^\w.,]/g, ""), desc: String(x.desc || "").slice(0, 60) })) : [];
+    const cn = Array.isArray(j.canais) ? j.canais.filter(x => x && x.nome && /^(https?|rtmp|rtsp):\/\//i.test(x.url || "")).slice(0, 3000) : null;
+    let a; const base = { nome: String(nome || j.nome).slice(0, 40), desc: String(j.desc || "").slice(0, 80), versao: String(j.versao || "").slice(0, 12), repo };
+    if (j.m3uTexto) { const n = this.parse(j.m3uTexto).length; if (!n) throw new Error("lista do addon sem canais"); if (j.m3uTexto.length > 2.5e6) throw new Error("lista grande demais pra guardar no app"); a = { ...base, tipo: "canais", m3uTexto: j.m3uTexto, desc: base.desc || `${n} canais`, url }; }
+    else if (j.m3u && /^https?:\/\//i.test(j.m3u)) a = { ...base, tipo: "canais", url: j.m3u, fonte: url };
+    else if (cn && cn.length) a = { ...base, tipo: "canais", canais: cn, desc: base.desc || `${cn.length} canais`, url };
+    else if (at.length) a = { ...base, tipo: "atalhos", atalhos: at, url };
+    else throw new Error("addon vazio");
+    return this.salvarAddon(a, url, id);
+  },
+  salvarAddon(a, url, id = "") {
     const l = this.instalados(); const ex = id ? l.findIndex(x => x.id === id) : l.findIndex(x => !x.padrao && (x.url === url || x.fonte === url));
-    a.id = ex >= 0 ? l[ex].id : "a" + Date.now(); a.on = true; a.url = a.url || url;
+    a.id = ex >= 0 ? l[ex].id : "a" + Date.now() + Math.floor(Math.random() * 1e3); a.on = true; a.url = a.url || url;
     if (ex >= 0) l[ex] = a; else l.push(a);
-    store.del("tv_cache_" + a.id); delete this.cache[a.id]; this.salvar(l); this.renderAddons();
+    store.del("tv_cache_" + a.id); delete this.cache[a.id];
+    try { this.salvar(l); } catch (_) { throw new Error("sem espaço no app pra esse addon"); }
+    this.renderAddons();
     return a;
   },
 };
@@ -662,7 +724,7 @@ $("#tvBusca").oninput = () => TVI.render();
 $("#tvAdd").onclick = () => busy($("#tvAdd"), async () => {
   const url = $("#tvUrl").value.trim(), nome = $("#tvNome").value.trim();
   if (!/^https?:\/\//i.test(url)) return toast("cola um link começando com http");
-  const a = await TVI.instalarDe(url, nome); $("#tvUrl").value = ""; $("#tvNome").value = ""; toast(`🧩 addon ${a.nome} instalado`, 3500);
+  const a = await TVI.instalarDe(url, nome); $("#tvUrl").value = ""; $("#tvNome").value = ""; toast(a.repo === true ? `📦 ${a.nome} adicionado — escolhe os addons dele aqui embaixo` : `🧩 addon ${a.nome} instalado`, 3500);
 }).catch(() => {});
 window.__darkOk = true;
 (function boot() { const code = store.get("dark_code"); if (!code && store.get("dark_tv") === "1") return TV.status(); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();

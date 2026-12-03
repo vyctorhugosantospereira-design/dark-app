@@ -244,11 +244,12 @@ body.naoAdm .adm{display:none!important}
       <div id="tvAddons" class="hidden">
         <div class="card">
           <h2>Instalar addon</h2>
-          <div class="muted" style="font-size:13px;margin-bottom:8px">cola o link do addon: uma lista <b>.m3u</b> ou um addon do Dark (<b>.json</b>)</div>
-          <input id="tvUrl" placeholder="https://…/addon.json ou lista.m3u"><div style="height:8px"></div>
+          <div class="muted" style="font-size:13px;margin-bottom:8px">cola o link: lista <b>.m3u</b>, addon do Dark (<b>.json</b> ou <b>.zip</b>) ou um <b>repositório</b></div>
+          <input id="tvUrl" placeholder="https://…/addon.zip, addon.json, lista.m3u ou repo.json"><div style="height:8px"></div>
           <input id="tvNome" placeholder="nome (opcional)"><div style="height:8px"></div>
           <button class="btn p wide" id="tvAdd">⬇️ Baixar e instalar</button>
         </div>
+        <div class="card"><h2>Repositórios</h2><div class="list" id="tvRepoList"><div class="muted">nenhum repositório ainda</div></div></div>
         <div class="card"><h2>Meus addons</h2><div class="list" id="tvAddonList"></div></div>
       </div>
       <video id="tvVideo" class="hidden" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>
