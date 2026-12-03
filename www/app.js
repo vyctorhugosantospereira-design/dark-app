@@ -119,7 +119,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") loadStatus(); if (t === "casa") loadCasa(); if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
+  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadCasa(); } if (t === "musica") loadMusic(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -255,6 +255,39 @@ $("#casaConnBtn").onclick = () => busy($("#casaConnBtn"), async () => {
   document.querySelectorAll("#casaConn input").forEach(i => i.value = "");
   loadCasa();
 }).catch(() => {});
+
+// ---------- PC ----------
+let pcApps = [];
+async function loadPC() {
+  try {
+    const r = await Ponte.send("pcInfo", {}, { timeout: 25000 }); const i = r.info;
+    if (!i) { $("#pcInfo").innerHTML = `ainda não tem o DarkPC no teu PC. manda <b>!pc</b> no privado do Dark e segue o passo a passo`; $("#pcBtns").style.opacity = .5; return; }
+    $("#pcBtns").style.opacity = 1;
+    $("#pcInfo").innerHTML = `${i.online ? '<span class="listening">● ligado</span>' : "⚫ desligado"}${i.nome ? " • " + esc(i.nome) : ""}${i.travado ? " • 🔒 travado" : ""}`;
+    pcApps = i.apps || []; renderPcApps();
+    if (i.online && !pcApps.length) pcAcao("apps", "", true);
+  } catch (e) { $("#pcInfo").textContent = "❌ " + e.message; }
+}
+function renderPcApps() {
+  $("#pcApps").innerHTML = pcApps.map(a => `<option value="${esc(a)}">`).join("");
+  const fav = ["Steam", "Discord", "Google Chrome", "Spotify", "Epic Games Launcher", "Roblox Player", "Valorant", "Riot Client", "OBS Studio", "Visual Studio Code"].filter(f => pcApps.some(a => a.toLowerCase() === f.toLowerCase()));
+  $("#pcChips").innerHTML = (fav.length ? fav : pcApps.slice(0, 8)).map(a => `<button class="chip" data-app="${esc(a)}">${esc(a)}</button>`).join("");
+  $("#pcChips").querySelectorAll("[data-app]").forEach(b => b.onclick = () => pcAcao("abrir", b.dataset.app));
+}
+async function pcAcao(acao, arg = "", quiet = false) {
+  if (["desligar", "reiniciar"].includes(acao) && !confirm(acao === "desligar" ? "Desligar o PC?" : "Reiniciar o PC?")) return;
+  try {
+    const r = await Ponte.send("pcAcao", { acao, arg }, { timeout: 40000 });
+    if (r.apps) { pcApps = r.apps; renderPcApps(); }
+    const extra = await runPhone(r.phone);
+    if (!quiet) toast([r.reply, ...extra].join(" • "), 4500);
+    if (r.info) $("#pcInfo").innerHTML = `${r.info.online ? '<span class="listening">● ligado</span>' : "⚫ desligado"}${r.info.nome ? " • " + esc(r.info.nome) : ""}${r.info.travado ? " • 🔒 travado" : ""}`;
+  } catch (e) { if (!quiet) toast("❌ " + e.message); }
+}
+document.querySelectorAll("[data-pc]").forEach(b => b.onclick = () => pcAcao(b.dataset.pc));
+$("#pcAbrir").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAcao("abrir", v); };
+$("#pcFechar").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAcao("fechar", v); };
+$("#pcApp").onkeydown = e => { if (e.key === "Enter") $("#pcAbrir").click(); };
 
 // ---------- música ----------
 function renderMusic(m) {

@@ -160,6 +160,19 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
     </section>
 
     <section data-tab="casa" class="hidden">
+      <div class="card" id="pcCard">
+        <h2>Meu PC</h2>
+        <div id="pcInfo" class="muted">carregando…</div>
+        <div class="grid" style="margin-top:10px" id="pcBtns">
+          <button class="btn" data-pc="ligar">⚡ Ligar</button><button class="btn" data-pc="desligar">⏻ Desligar</button><button class="btn" data-pc="reiniciar">🔄 Reiniciar</button>
+          <button class="btn" data-pc="travar">🔒 Travar</button><button class="btn" data-pc="destravar">🔓 Destravar</button><button class="btn" data-pc="suspender">😴 Suspender</button>
+        </div>
+        <div class="row" style="margin-top:8px"><button class="btn" style="flex:1" data-pc="cancelar">✋ Cancelar desligar</button><button class="btn" style="flex:1" data-pc="bloquear_windows">🪟 Bloquear Windows</button></div>
+        <label class="l">Abrir programa no PC</label>
+        <div class="row"><input id="pcApp" placeholder="steam, discord, chrome, valorant…" list="pcApps" autocomplete="off"><button class="btn p" id="pcAbrir">Abrir</button><button class="btn bad" id="pcFechar">Fechar</button></div>
+        <datalist id="pcApps"></datalist>
+        <div class="chips" id="pcChips" style="margin-top:10px"></div>
+      </div>
       <div class="card" id="casaCard"><h2>Minha casa</h2><div id="casaList" class="muted">carregando…</div></div>
       <div class="card" id="casaConn">
         <h2>Conectar aparelhos</h2>
