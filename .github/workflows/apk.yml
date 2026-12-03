@@ -9,7 +9,33 @@ permissions:
   contents: write
 
 jobs:
+  pc:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Montar DarkPC.exe
+        run: dotnet publish pc-agent/DarkPC.csproj -c Release -o pcout
+      - name: Testar a criptografia do DarkPC contra a do bot
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force vt | Out-Null
+          node pc-agent/test/vetor.js gerar vt
+          $p = Start-Process -FilePath pcout/DarkPC.exe -ArgumentList "--selftest", "vt/codigo.txt", "vt/ordem.txt", "vt/saida.txt" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "selftest saiu com $($p.ExitCode)" }
+          node pc-agent/test/vetor.js conferir vt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DarkPC
+          path: pcout/DarkPC.exe
+
   apk:
+    needs: pc
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -41,6 +67,10 @@ jobs:
       - name: Renomear
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Dark.apk
 
+      - uses: actions/download-artifact@v4
+        with:
+          name: DarkPC
+
       - uses: actions/upload-artifact@v4
         with:
           name: Dark-apk
@@ -53,6 +83,9 @@ jobs:
           name: App do Dark v1.0.${{ github.run_number }}
           body: |
             Baixa o **Dark.apk** aqui embaixo e instala (o Android vai pedir pra permitir instalar apps desta fonte).
+            **DarkPC.exe**: pra o Dark controlar teu PC (manda `!pc` no privado do Dark pra pegar teu código).
             Primeira vez: manda `!app` no Discord e cola o código que o Dark te mandar no privado.
-          files: Dark.apk
+          files: |
+            Dark.apk
+            DarkPC.exe
           make_latest: true

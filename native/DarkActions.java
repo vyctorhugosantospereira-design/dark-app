@@ -87,6 +87,34 @@ public class DarkActions {
         throw new Exception("o celular não tem flash");
     }
 
+    // Liga o PC: manda o "pacote mágico" do Wake-on-LAN pela rede de casa (broadcast UDP, portas 9 e 7).
+    static void wakeOnLan(Context ctx, String mac) throws Exception {
+        String hex = mac.replaceAll("[^0-9A-Fa-f]", "");
+        if (hex.length() != 12) throw new Exception("endereço da placa de rede inválido");
+        byte[] m = new byte[6];
+        for (int i = 0; i < 6; i++) m[i] = (byte) Integer.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+        byte[] pkt = new byte[6 + 16 * 6];
+        for (int i = 0; i < 6; i++) pkt[i] = (byte) 0xFF;
+        for (int i = 6; i < pkt.length; i += 6) System.arraycopy(m, 0, pkt, i, 6);
+        java.util.List<java.net.InetAddress> alvos = new java.util.ArrayList<>();
+        alvos.add(java.net.InetAddress.getByName("255.255.255.255"));
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            android.net.DhcpInfo d = wm == null ? null : wm.getDhcpInfo();
+            if (d != null && d.ipAddress != 0) {
+                int bc = (d.ipAddress & d.netmask) | ~d.netmask;
+                byte[] q = new byte[4]; for (int k = 0; k < 4; k++) q[k] = (byte) ((bc >> (k * 8)) & 0xFF);
+                alvos.add(java.net.InetAddress.getByAddress(q));
+            }
+        } catch (Exception ignored) {}
+        try (java.net.DatagramSocket s = new java.net.DatagramSocket()) {
+            s.setBroadcast(true);
+            for (int vez = 0; vez < 3; vez++)
+                for (java.net.InetAddress a : alvos)
+                    for (int porta : new int[] { 9, 7 }) s.send(new java.net.DatagramPacket(pkt, pkt.length, a, porta));
+        }
+    }
+
     static int batteryLevel(Context ctx) {
         BatteryManager bm = (BatteryManager) ctx.getSystemService(Context.BATTERY_SERVICE);
         return bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);

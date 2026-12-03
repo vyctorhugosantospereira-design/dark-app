@@ -92,6 +92,7 @@ async function runPhone(list) {
       if (a.tipo === "alarme") { const r = await N.call("DarkNative", "alarme", { at: a.at, texto: a.texto }); out.push(`⏰ alarme pras ${String(r.hora).padStart(2, "0")}:${String(r.minuto).padStart(2, "0")}`); }
       else if (a.tipo === "abrir") await N.call("DarkNative", "abrirApp", { nome: a.nome });
       else if (a.tipo === "lanterna") await N.call("DarkNative", "lanterna", { on: !!a.on });
+      else if (a.tipo === "wol") { await N.call("DarkNative", "ligarPC", { mac: a.mac }); out.push("📡 sinal enviado pro PC"); }
       else if (a.tipo === "bateria") { const r = await N.call("DarkNative", "bateria"); out.push(`🔋 ${r.nivel}%${r.carregando ? " (carregando)" : ""}`); }
     } catch (e) { out.push("❌ " + (e.message || e)); }
   }

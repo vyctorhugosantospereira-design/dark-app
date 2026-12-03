@@ -217,6 +217,7 @@ public class DarkListenService extends Service {
                     }
                     case "abrir": if (DarkActions.openApp(this, a.optString("nome")) == null) extra = "não achei esse app"; break;
                     case "lanterna": DarkActions.torch(this, a.optBoolean("on", true)); break;
+                    case "wol": { final String mac = a.optString("mac"); new Thread(() -> { try { DarkActions.wakeOnLan(this, mac); } catch (Exception ignored) {} }).start(); break; }
                     case "bateria": extra = "a bateria tá em " + DarkActions.batteryLevel(this) + " por cento" + (DarkActions.charging(this) ? ", carregando" : ""); break;
                 }
             } catch (Exception e) { extra = "não consegui: " + e.getMessage(); }

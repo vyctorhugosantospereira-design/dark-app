@@ -69,6 +69,15 @@ public class DarkNativePlugin extends Plugin {
     }
 
     @PluginMethod
+    public void ligarPC(PluginCall call) {
+        final String mac = call.getString("mac", "");
+        new Thread(() -> {
+            try { DarkActions.wakeOnLan(getContext(), mac); call.resolve(); }
+            catch (Exception e) { call.reject("não consegui mandar o sinal: " + e.getMessage()); }
+        }).start();
+    }
+
+    @PluginMethod
     public void bateria(PluginCall call) {
         JSObject o = new JSObject();
         o.put("nivel", DarkActions.batteryLevel(getContext()));
