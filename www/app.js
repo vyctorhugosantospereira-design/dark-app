@@ -128,6 +128,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.data
 async function loadStatus() {
   try {
     const s = await Ponte.send("status", {}, { timeout: 25000 });
+    document.body.classList.toggle("naoAdm", !s.perm?.admin);
     $("#botName").textContent = s.bot || "Dark";
     if (s.avatar) $("#botAvatar").innerHTML = `<img src="${esc(s.avatar)}" alt="">`;
     $("#sPing").textContent = s.ping >= 0 ? s.ping + "ms" : "–"; $("#sUp").textContent = fmtUp(s.uptime); $("#sRam").textContent = s.ramMB + "MB";
@@ -177,6 +178,7 @@ $("#logBtn").onclick = () => busy($("#logBtn"), async () => {
   el.innerHTML = r.lines.map(l => `<div class="${l.l === "error" ? "e" : l.l === "warn" ? "w" : ""}">${new Date(l.t).toLocaleTimeString("pt-BR")} ${esc(l.m)}</div>`).join("") || "sem logs";
   el.scrollTop = 1e9;
 }).catch(() => {});
+$("#stopBtn").onclick = () => { if (!confirm("DESLIGAR o Dark?\n\nEle sai do ar e só volta quando alguém ligar de novo pelo painel da Square.")) return; busy($("#stopBtn"), async () => { await Ponte.send("desligar"); toast("⏻ desligando o Dark…", 5000); }).catch(() => {}); };
 $("#restartBtn").onclick = () => { if (!confirm("Reiniciar o Dark agora?")) return; busy($("#restartBtn"), async () => { const r = await Ponte.send("reiniciar"); toast(r.como === "square" ? "🔄 reiniciando pela Square…" : "🔄 reiniciando…", 4000); }).catch(() => {}); };
 $("#unpairBtn").onclick = () => { if (!confirm("Desconectar este celular do Dark?")) return; store.del("dark_code"); location.reload(); };
 $("#refreshBtn").onclick = () => go(tab);
