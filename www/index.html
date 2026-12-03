@@ -86,6 +86,14 @@ label.l{font-size:12px;color:var(--dim);display:block;margin:10px 0 5px}
 #pair h1{text-align:center;margin:0 0 6px}
 #pair p{color:var(--dim);text-align:center;margin:0 0 20px}
 .hidden{display:none!important}
+.chip.sel{background:var(--acc);border-color:var(--acc);color:#fff}
+button.chip{color:inherit;margin:3px 4px 3px 0}
+.tvgrade{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));margin:0 12px 12px}
+.tvgrade>button{display:flex;flex-direction:column;align-items:center;margin:4px;padding:10px 6px;background:var(--card,#1e1f24);border:1px solid var(--line,#2a2c31);border-radius:14px;color:inherit;font-size:13px;min-height:108px;position:relative}
+.tvgrade img,.tvgrade .sem{width:64px;height:44px;object-fit:contain;margin-bottom:6px}
+.tvgrade .sem{display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px;color:#a78bfa}
+.tvgrade small{opacity:.55;font-size:11px;margin-top:2px}
+.tvgrade .fav{position:absolute;top:4px;right:8px;font-size:15px}
 button:focus,input:focus,select:focus,textarea:focus,.switch input:focus+i{outline:3px solid #a78bfa;outline-offset:2px}
 #falhaBox{position:fixed;left:16px;right:16px;top:30%;background:#1e1f24;border:1px solid #3a3c43;border-radius:16px;padding:18px;color:#eee;font:16px sans-serif;text-align:center;z-index:99}
 body.naoAdm .adm{display:none!important}
@@ -214,6 +222,24 @@ body.naoAdm .adm{display:none!important}
       </div>
     </section>
 
+    <section data-tab="tv" class="hidden">
+      <div class="card">
+        <h2>TV ao vivo</h2>
+        <div class="chips" id="tvListas"></div>
+        <div class="row" style="margin-top:10px"><input id="tvBusca" placeholder="procurar canal (ex.: notícias, futura, pluto)"></div>
+        <div class="chips" id="tvGrupos" style="margin-top:8px"></div>
+        <div class="muted" id="tvMsg" style="margin-top:8px;font-size:13px">carregando…</div>
+      </div>
+      <div id="tvGrade" class="tvgrade"></div>
+      <div class="card">
+        <h2>Adicionar lista</h2>
+        <div class="muted" style="font-size:13px;margin-bottom:8px">cola o link de uma lista M3U tua (ex.: da tua assinatura)</div>
+        <input id="tvNome" placeholder="nome da lista"><div style="height:8px"></div>
+        <input id="tvUrl" placeholder="https://…/lista.m3u"><div style="height:8px"></div>
+        <button class="btn p wide" id="tvAdd">Adicionar</button>
+      </div>
+      <video id="tvVideo" class="hidden" controls playsinline style="width:100%;border-radius:12px;background:#000"></video>
+    </section>
     <section data-tab="musica" class="hidden">
       <div class="card">
         <div class="np">
@@ -279,6 +305,7 @@ body.naoAdm .adm{display:none!important}
     <button data-go="painel" class="sel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Painel</button>
     <button data-go="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.4A8 8 0 1 1 21 12z"/></svg>Chat</button>
     <button data-go="casa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 11 12 3l9 8"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/></svg>Casa</button>
+    <button data-go="tv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="14" rx="2"/><path d="m8 2 4 4 4-4"/></svg>TV</button>
     <button data-go="musica"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>Música</button>
     <button data-go="servidor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2 3 6v6c0 5 3.8 9.4 9 10 5.2-.6 9-5 9-10V6z"/></svg>Servidor</button>
   </nav>

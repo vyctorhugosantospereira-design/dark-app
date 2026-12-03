@@ -186,4 +186,44 @@ public class DarkNativePlugin extends Plugin {
         o.put("salvo", getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).getBoolean("base_ligado", false));
         call.resolve(o);
     }
+
+    // ---------- 📺 IPTV ----------
+    // baixa a lista M3U pelo Android (sem bloqueio de CORS, aceita http://)
+    @PluginMethod
+    public void baixarTexto(PluginCall call) {
+        final String url = call.getString("url", "");
+        new Thread(() -> {
+            java.net.HttpURLConnection c = null;
+            try {
+                String u = url; int redir = 0;
+                while (true) {
+                    c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                    c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setInstanceFollowRedirects(false);
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 10) Dark");
+                    int code = c.getResponseCode();
+                    if (code >= 300 && code < 400 && c.getHeaderField("Location") != null && redir++ < 5) { u = new java.net.URL(new java.net.URL(u), c.getHeaderField("Location")).toString(); c.disconnect(); continue; }
+                    if (code != 200) { call.reject("a lista respondeu " + code); return; }
+                    break;
+                }
+                java.io.InputStream in = c.getInputStream();
+                if ("gzip".equalsIgnoreCase(c.getContentEncoding()) || url.endsWith(".gz")) in = new java.util.zip.GZIPInputStream(in);
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] buf = new byte[16384]; int n;
+                while ((n = in.read(buf)) > 0) { bo.write(buf, 0, n); if (bo.size() > 15 * 1024 * 1024) { call.reject("lista grande demais"); return; } }
+                JSObject o = new JSObject(); o.put("texto", bo.toString("UTF-8")); call.resolve(o);
+            } catch (Exception e) { call.reject("não consegui baixar: " + e.getMessage()); }
+            finally { if (c != null) c.disconnect(); }
+        }).start();
+    }
+
+    @PluginMethod
+    public void tocarTV(PluginCall call) {
+        try {
+            Intent i = new Intent(getContext(), DarkPlayerActivity.class);
+            i.putExtra("canais", call.getArray("canais").toString());
+            i.putExtra("index", call.getInt("index", 0));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            getContext().startActivity(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("não consegui abrir o player: " + e.getMessage()); }
+    }
 }

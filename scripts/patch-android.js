@@ -25,6 +25,10 @@ if (!x.includes("android.software.leanback")) x = x.replace("<application", `<us
     <application`);
 if (!x.includes("LEANBACK_LAUNCHER")) x = x.replace(/(<category android:name="android.intent.category.LAUNCHER"\s*\/>)/, `$1\n                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />`);
 if (!x.includes("android:banner")) x = x.replace("<application", `<application android:banner="@drawable/dark_banner"`);
+// 📺 IPTV: muitos canais são http:// (sem cadeado) e o player nativo é uma tela própria
+if (!x.includes("usesCleartextTraffic")) x = x.replace("<application", `<application android:usesCleartextTraffic="true"`);
+if (!x.includes("DarkPlayerActivity")) x = x.replace("</application>", `        <activity android:name=".DarkPlayerActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:screenOrientation="sensorLandscape" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode" android:launchMode="singleTask" />
+    </application>`);
 // celular de base ("ponte de casa"): serviço que fica ligado em casa pra mandar o sinal de ligar o PC + volta sozinho quando o celular reinicia
 if (!x.includes("DarkBaseService")) x = x.replace("</application>", `        <service android:name=".DarkBaseService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Ponte de casa: recebe o pedido criptografado de ligar o PC do dono e manda o Wake-on-LAN na rede local" />
@@ -51,6 +55,15 @@ public class MainActivity extends BridgeActivity {
     }
 }
 `);
+// player de vídeo (Media3/ExoPlayer: HLS, DASH, MPEG-TS, RTMP… funciona até em TV Box fraca)
+{ const g = path.join(A, "..", "..", "build.gradle"); let t = fs.readFileSync(g, "utf8");
+  if (!t.includes("media3-exoplayer")) t = t.replace(/dependencies\s*\{/, `dependencies {
+    implementation "androidx.media3:media3-exoplayer:1.5.1"
+    implementation "androidx.media3:media3-exoplayer-hls:1.5.1"
+    implementation "androidx.media3:media3-exoplayer-dash:1.5.1"
+    implementation "androidx.media3:media3-datasource:1.5.1"
+    implementation "androidx.media3:media3-ui:1.5.1"`);
+  fs.writeFileSync(g, t); }
 // 2) ícone (desenhado aqui mesmo, em todos os tamanhos)
 const { Resvg } = require("@resvg/resvg-js");
 const font = path.join(path.dirname(require.resolve("dejavu-fonts-ttf/package.json")), "ttf", "DejaVuSans-Bold.ttf");
