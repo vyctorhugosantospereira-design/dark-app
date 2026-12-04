@@ -133,6 +133,14 @@ namespace DarkPC
             var q = Norm(nome);
             if (q.Length == 0) return (false, "qual programa?");
             if (nome.StartsWith("http")) { Process.Start(new ProcessStartInfo(nome) { UseShellExecute = true }); return (true, nome); }
+            // caminho de arquivo (ex.: C:\ARK\start.bat do servidor): abre na pasta dele
+            var cam = Environment.ExpandEnvironmentVariables(nome.Trim().Trim('"'));
+            if ((cam.Contains(":\\") || cam.StartsWith("\\\\")) && (File.Exists(cam) || Directory.Exists(cam)))
+            {
+                var psi = new ProcessStartInfo(cam) { UseShellExecute = true };
+                if (File.Exists(cam)) psi.WorkingDirectory = Path.GetDirectoryName(cam);
+                Process.Start(psi); return (true, Path.GetFileName(cam));
+            }
             foreach (var kv in Fixos) if (Norm(kv.Key) == q) { Process.Start(new ProcessStartInfo(kv.Value) { UseShellExecute = true }); return (true, kv.Key); }
             (string nome, string path) best = (null, null); int bs = 0;
             foreach (var a in Apps())
