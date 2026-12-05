@@ -118,6 +118,8 @@ body.naoAdm .adm{display:none!important}
 .it .form{display:flex;flex-direction:column;gap:8px;margin-top:8px}.it .desc{color:var(--dim);font-size:12px}
 .rk .pos{width:34px;text-align:center;font-weight:800;color:var(--dim)}.rk .eu{color:var(--acc);font-weight:800}
 .graf svg{width:100%;height:150px;display:block}
+.bar{height:8px;border-radius:6px;background:var(--card2);overflow:hidden;margin:3px 0 8px}.bar i{display:block;height:100%;background:var(--acc)}
+#telaImg{width:100%;border-radius:10px;margin-top:8px;background:#000}
 .sw{width:34px;height:34px;border-radius:50%;border:2px solid var(--line);margin:4px}.sw.sel{border-color:#fff;box-shadow:0 0 0 2px var(--acc)}
 nav button{min-width:0}
 </style>
@@ -188,6 +190,7 @@ nav button{min-width:0}
         <div class="set"><div>🔴 Live dos amigos</div><label class="switch"><input type="checkbox" id="nLives"><i></i></label></div>
         <div class="set"><div>🎁 Jogo grátis e promoções</div><label class="switch"><input type="checkbox" id="nPromos"><i></i></label></div>
         <div class="set"><div>🎁 Daily liberado<small>a partir das <select id="nDailyHora" style="width:auto;display:inline;padding:2px 6px"></select></small></div><label class="switch"><input type="checkbox" id="nDaily"><i></i></label></div>
+        <div class="set"><div>🔒 Quando ligarem ou destravarem meu PC</div><label class="switch"><input type="checkbox" id="nPc"><i></i></label></div>
         <div class="set"><div>🌙 Silêncio<small>de <select id="nSil0" style="width:auto;display:inline;padding:2px 6px"></select> até <select id="nSil1" style="width:auto;display:inline;padding:2px 6px"></select> (não incomoda)</small></div></div>
       </div>
       <div class="card"><h2>🎨 Tema</h2><div class="muted">cor</div><div id="temaCores"></div><div class="muted" style="margin-top:6px">fundo</div><div class="chips" id="temaFundos"></div></div>
@@ -253,6 +256,22 @@ nav button{min-width:0}
         <div class="set" style="margin-top:12px"><div>Ponte de casa<small id="baseTxt">liga isso num celular que fica em casa (Wi-Fi + carregador): aí dá pra ligar o PC de qualquer lugar</small></div><label class="switch"><input type="checkbox" id="optBase"><i></i></label></div>
         <div id="baseInfo" class="muted" style="margin-top:6px;font-size:13px"></div>
       </div>
+      <div class="card" id="pcMonCard"><h2>📊 Monitor do PC</h2><div id="pcMon" class="muted">toca em atualizar (o PC precisa estar ligado)</div>
+        <div class="row" style="margin-top:8px"><button class="btn" style="flex:1" id="pcMonBtn">🔄 Atualizar</button><label class="row" style="gap:6px;font-size:13px"><input type="checkbox" id="pcMonAuto" style="width:auto"> ao vivo</label></div></div>
+      <div class="card"><h2>⏯️ Mídia do PC</h2>
+        <div class="grid" style="grid-template-columns:repeat(3,1fr)"><button class="btn" data-midia="anterior">⏮</button><button class="btn p" data-midia="play">⏯</button><button class="btn" data-midia="proxima">⏭</button>
+          <button class="btn" data-midia="menos">🔉 −</button><button class="btn" data-midia="mudo">🔇</button><button class="btn" data-midia="mais">🔊 +</button></div>
+        <label class="l">Volume do PC</label><input type="range" id="pcVol" min="0" max="100" step="10" value="50" style="width:100%;padding:0;background:none;border:0;accent-color:var(--acc)">
+        <label class="l">🎬 Clipe dos últimos 30 segundos</label>
+        <div class="row"><select id="pcClipeQual"><option value="xbox">Xbox Game Bar (Win+Alt+G)</option><option value="nvidia">NVIDIA (Alt+F10)</option><option value="amd">AMD (Ctrl+Shift+S)</option></select><button class="btn p" id="pcClipeBtn" style="white-space:nowrap">🎬 Salvar clipe</button></div>
+        <div class="muted" style="font-size:12px;margin-top:4px">no Xbox Game Bar liga <i>Capturas → Gravar o que aconteceu</i>; na NVIDIA, o <i>Replay instantâneo</i></div></div>
+      <div class="card"><h2>📺 Tela do PC ao vivo</h2><div id="telaBox" class="muted">vê o que tá rolando no PC (um print a cada ~2 segundos)</div>
+        <button class="btn p" id="telaBtn" style="width:100%;margin-top:8px">▶ Ver a tela</button></div>
+      <div class="card"><h2>📁 Arquivos do PC</h2>
+        <div class="chips" id="arqAtalhos"><button class="chip" data-pasta="downloads">⬇️ Downloads</button><button class="chip" data-pasta="desktop">🖥️ Área de trabalho</button><button class="chip" data-pasta="documentos">📄 Documentos</button><button class="chip" data-pasta="imagens">🖼️ Imagens</button><button class="chip" data-pasta="videos">🎬 Vídeos</button><button class="chip" data-pasta="recebidos">📥 Recebidos do celular</button></div>
+        <div class="muted" id="arqPasta" style="font-size:12px;margin:6px 0"></div><div class="list" id="arqLista"></div>
+        <label class="btn p" style="display:block;text-align:center;margin-top:8px">📤 Mandar arquivo do celular pro PC<input type="file" id="arqUp" style="display:none"></label>
+        <div class="muted" id="arqProg" style="font-size:12px;margin-top:6px"></div></div>
       <div class="card" id="casaCard"><h2>Minha casa</h2><div id="casaList" class="muted">carregando…</div></div>
       <div class="card" id="casaConn">
         <h2>Conectar aparelhos</h2>

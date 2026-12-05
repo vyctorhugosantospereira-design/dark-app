@@ -12,6 +12,10 @@ import android.content.pm.ServiceInfo;
 import android.net.Uri;
 import android.os.Build;
 import android.os.IBinder;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 
 import org.json.JSONObject;
 
@@ -47,8 +51,32 @@ public class DarkPushService extends Service {
         return PendingIntent.getActivity(c, req, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     }
 
+    // 📱 "cadê meu celular": toca alto no volume de ALARME (toca mesmo no silencioso) por até 1 minuto
+    static Ringtone toque; static int volAntes = -1;
+    void tocarAlto() {
+        try {
+            pararToque(this);
+            AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+            volAntes = am.getStreamVolume(AudioManager.STREAM_ALARM);
+            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
+            Uri u = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM); if (u == null) u = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            toque = RingtoneManager.getRingtone(this, u);
+            if (Build.VERSION.SDK_INT >= 21) toque.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+            if (Build.VERSION.SDK_INT >= 28) toque.setLooping(true);
+            toque.play();
+            new Thread(() -> { try { Thread.sleep(60000); } catch (InterruptedException ignored) {} pararToque(this); }).start();
+        } catch (Exception ignored) {}
+    }
+    static void pararToque(Context c) {
+        try { if (toque != null) toque.stop(); } catch (Exception ignored) {}
+        toque = null;
+        try { if (volAntes >= 0) ((AudioManager) c.getSystemService(Context.AUDIO_SERVICE)).setStreamVolume(AudioManager.STREAM_ALARM, volAntes, 0); } catch (Exception ignored) {}
+        volAntes = -1;
+    }
+
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent != null && "parar_toque".equals(intent.getAction())) { pararToque(this); ((NotificationManager) getSystemService(NOTIFICATION_SERVICE)).cancel("achar", 1); return START_STICKY; }
         if (running) return START_STICKY;
         SharedPreferences p = getSharedPreferences(DarkWidget.PREFS, Context.MODE_PRIVATE);
         relay = p.getString("relay", "https://ntfy.sh").replaceAll("/+$", "");
@@ -96,7 +124,11 @@ public class DarkPushService extends Service {
             canais();
             String titulo = push.optString("title", "Dark"), corpo = push.optString("body", ""), acao = push.optString("acao", ""), url = push.optString("url", "");
             PendingIntent pi;
-            if (!url.isEmpty()) {
+            if ("achar".equals(acao)) {
+                tocarAlto();
+                Intent pa = new Intent(this, DarkPushService.class).setAction("parar_toque");
+                pi = PendingIntent.getService(this, 77, pa, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+            } else if (!url.isEmpty()) {
                 Intent v = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 pi = PendingIntent.getActivity(this, ++nid, v, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             } else pi = abrirApp(this, acao.isEmpty() ? null : acao, ++nid);

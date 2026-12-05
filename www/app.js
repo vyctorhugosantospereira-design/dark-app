@@ -435,7 +435,7 @@ async function loadNotif() {
 function renderNotif() {
   const d = notifD; if (!d) return;
   $("#nCall").value = d.call; $("#nAmigosBox").style.display = d.call === "amigos" ? "" : "none";
-  $("#nMencao").checked = d.mencao; $("#nLives").checked = d.lives; $("#nPromos").checked = d.promos; $("#nDaily").checked = d.daily;
+  $("#nPc").checked = d.pc !== false; $("#nMencao").checked = d.mencao; $("#nLives").checked = d.lives; $("#nPromos").checked = d.promos; $("#nDaily").checked = d.daily;
   $("#nDailyHora").value = d.dailyHora; $("#nSil0").value = d.silencio[0]; $("#nSil1").value = d.silencio[1];
   const nome = id => (membrosCache.find(m => m.id === id) || {}).nome || "…";
   $("#nAmigos").innerHTML = d.amigos.length ? d.amigos.map(id => `<button class="chip" data-tira="${esc(id)}">✕ ${esc(nome(id))}</button>`).join("") : `<span class="muted">ninguém ainda — adiciona aqui embaixo</span>`;
@@ -443,7 +443,7 @@ function renderNotif() {
 }
 async function salvaNotif(p) { try { notifD = await Ponte.send("notifSet", p, { timeout: 20000 }); renderNotif(); } catch (e) { toast("❌ " + e.message); } }
 $("#nCall").onchange = () => salvaNotif({ call: $("#nCall").value });
-[["#nMencao", "mencao"], ["#nLives", "lives"], ["#nPromos", "promos"], ["#nDaily", "daily"]].forEach(([s, k]) => $(s).onchange = () => salvaNotif({ [k]: $(s).checked }));
+[["#nMencao", "mencao"], ["#nLives", "lives"], ["#nPromos", "promos"], ["#nDaily", "daily"], ["#nPc", "pc"]].forEach(([s, k]) => $(s).onchange = () => salvaNotif({ [k]: $(s).checked }));
 $("#nDailyHora").onchange = () => salvaNotif({ dailyHora: +$("#nDailyHora").value });
 $("#nSil0").onchange = $("#nSil1").onchange = () => salvaNotif({ silencio: [+$("#nSil0").value, +$("#nSil1").value] });
 $("#nAmigoIn").oninput = () => carregaMembros($("#nAmigoIn").value);
@@ -487,6 +487,84 @@ function aplicaTema() {
   $("#temaFundos").querySelectorAll("[data-fundo]").forEach(b => b.onclick = () => { t.fundo = b.dataset.fundo; store.set("dark_tema", JSON.stringify(t)); aplicaTema(); });
 }
 aplicaTema();
+
+// ---------- 📊 monitor • ⏯️ mídia • 🎬 clipe • 📺 tela • 📁 arquivos do PC ----------
+let monTimer = null;
+const barra = (pct, txt) => `<div class="row" style="font-size:13px"><span style="flex:1">${txt}</span><b>${pct == null ? "—" : Math.round(pct) + "%"}</b></div><div class="bar"><i style="width:${Math.max(0, Math.min(100, pct || 0))}%;${pct > 85 ? "background:var(--bad)" : ""}"></i></div>`;
+async function loadMon() {
+  try {
+    const m = await Ponte.send("pcMonitor", {}, { timeout: 30000 });
+    const h = Math.floor(m.ligadoMin / 60), mi = m.ligadoMin % 60;
+    $("#pcMon").innerHTML = barra(m.cpu, "🧠 CPU") + barra(m.ramUso, `💾 RAM (${m.ramTotalGB - m.ramLivreGB > 0 ? (m.ramTotalGB - m.ramLivreGB).toFixed(1) : "?"} de ${m.ramTotalGB} GB)`) + (m.gpu != null ? barra(m.gpu, "🎮 GPU") : "") +
+      `<div class="muted" style="font-size:13px">🌡️ ${m.temp != null ? m.temp + " °C" : "temperatura: o Windows não informa neste PC"} • 💽 ${m.discoLivreGB} GB livres de ${m.discoTotalGB} • ⏱️ ligado há ${h ? h + "h" : ""}${String(mi).padStart(h ? 2 : 1, "0")}${h ? "" : " min"}</div>` +
+      (m.top?.length ? `<div class="muted" style="font-size:12px;margin-top:6px">mais pesados: ${m.top.map(t => `${esc(t.n)} (${t.mb >= 1024 ? (t.mb / 1024).toFixed(1) + " GB" : t.mb + " MB"})`).join(" • ")}</div>` : "");
+  } catch (e) { $("#pcMon").textContent = "❌ " + e.message; $("#pcMonAuto").checked = false; clearInterval(monTimer); }
+}
+$("#pcMonBtn").onclick = loadMon;
+$("#pcMonAuto").onchange = () => { clearInterval(monTimer); if ($("#pcMonAuto").checked) { loadMon(); monTimer = setInterval(() => { if (tab === "casa" && document.visibilityState === "visible") loadMon(); }, 8000); } };
+document.querySelectorAll("[data-midia]").forEach(b => b.onclick = () => pcMidia(b.dataset.midia));
+$("#pcVol").onchange = () => pcMidia(String($("#pcVol").value));
+async function pcMidia(acao) { try { const r = await Ponte.send("pcMidia", { acao }, { timeout: 20000 }); toast(r.feito, 1500); } catch (e) { toast("❌ " + e.message); } }
+$("#pcClipeQual").value = store.get("dark_clipe") || "xbox"; $("#pcClipeQual").onchange = () => store.set("dark_clipe", $("#pcClipeQual").value);
+$("#pcClipeBtn").onclick = async () => { try { const r = await Ponte.send("pcClipe", { qual: $("#pcClipeQual").value }, { timeout: 20000 }); toast("🎬 mandei salvar o clipe — " + r.feito, 4000); } catch (e) { toast("❌ " + e.message); } };
+// tela ao vivo: pede um print, mostra, pede o próximo (para sozinho em 3 min ou se sair da aba)
+let telaOn = false;
+$("#telaBtn").onclick = async () => {
+  if (telaOn) { telaOn = false; return; }
+  telaOn = true; $("#telaBtn").textContent = "⏹ Parar"; const ate = Date.now() + 180000; let n = 0;
+  $("#telaBox").innerHTML = `<span class="muted">pedindo o print…</span><img id="telaImg" alt="tela do PC">`;
+  while (telaOn && Date.now() < ate && tab === "casa") {
+    try { const r = await Ponte.send("pcTela", { w: 960 }, { timeout: 35000 }); if (!telaOn) break; $("#telaImg").src = "data:image/jpeg;base64," + r.jpg; n++; $("#telaBox").firstChild.textContent = `● ao vivo — ${new Date(r.t).toLocaleTimeString("pt-BR")} (toca na imagem pra tela cheia)`; }
+    catch (e) { toast("❌ " + e.message); break; }
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  telaOn = false; $("#telaBtn").textContent = "▶ Ver a tela"; if (n) $("#telaBox").firstChild.textContent = "⏸ parado (toca em Ver a tela pra continuar)";
+};
+document.addEventListener("click", e => { if (e.target && e.target.id === "telaImg" && e.target.requestFullscreen) e.target.requestFullscreen().catch(() => {}); });
+// arquivos
+let arqAtual = "downloads";
+async function arqListar(pasta = arqAtual) {
+  $("#arqLista").innerHTML = `<div class="muted">abrindo…</div>`;
+  try {
+    const r = await Ponte.send("pcListar", { pasta }, { timeout: 30000 }); arqAtual = r.pasta;
+    $("#arqPasta").textContent = "📂 " + r.pasta;
+    const kb = k => k >= 1024 ? (k / 1024).toFixed(1) + " MB" : k + " KB";
+    $("#arqLista").innerHTML = (r.pai ? `<div data-dir="${esc(r.pai)}" style="cursor:pointer">⬆️ <span style="flex:1">voltar</span></div>` : "") +
+      r.itens.map(x => x.dir ? `<div data-dir="${esc(r.pasta + "\\" + x.n)}" style="cursor:pointer">📁 <span style="flex:1">${esc(x.n)}</span></div>` : `<div data-arq="${esc(r.pasta + "\\" + x.n)}" style="cursor:pointer">📄 <span style="flex:1;word-break:break-all">${esc(x.n)}</span><small class="muted">${kb(x.kb)}</small> ⬇️</div>`).join("") || `<div class="muted">pasta vazia</div>`;
+    $("#arqLista").querySelectorAll("[data-dir]").forEach(d => d.onclick = () => arqListar(d.dataset.dir));
+    $("#arqLista").querySelectorAll("[data-arq]").forEach(d => d.onclick = () => arqBaixar(d.dataset.arq));
+  } catch (e) { $("#arqLista").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+document.querySelectorAll("[data-pasta]").forEach(b => b.onclick = () => arqListar(b.dataset.pasta));
+async function arqBaixar(p) {
+  try {
+    let i = 0, total = 1, nome = "arquivo", partes = []; const C = window.Capacitor, nat = C && C.isNativePlatform && C.isNativePlatform(); let uri = null;
+    do {
+      const r = await Ponte.send("pcPedaco", { p, i }, { timeout: 60000 }); total = r.total; nome = r.nome;
+      $("#arqProg").textContent = `⬇️ baixando ${nome}… ${Math.round(((i + 1) / total) * 100)}%`;
+      if (nat) { if (i === 0) uri = (await C.nativePromise("Filesystem", "writeFile", { path: "dark/" + nome, data: r.b64, directory: "CACHE", recursive: true })).uri; else await C.nativePromise("Filesystem", "appendFile", { path: "dark/" + nome, data: r.b64, directory: "CACHE" }); }
+      else partes.push(Uint8Array.from(atob(r.b64), c => c.charCodeAt(0)));
+      i++;
+    } while (i < total);
+    $("#arqProg").textContent = `✅ ${nome} baixado`;
+    if (nat) await C.nativePromise("Share", "share", { title: nome, files: [uri] }).catch(() => {});
+    else { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(partes)); a.download = nome; a.click(); }
+  } catch (e) { $("#arqProg").textContent = "❌ " + e.message; }
+}
+$("#arqUp").onchange = async () => {
+  const f = $("#arqUp").files[0]; $("#arqUp").value = ""; if (!f) return;
+  if (f.size > 50 * 1024 * 1024) return toast("máximo 50 MB");
+  const P = 700000, total = Math.max(1, Math.ceil(f.size / P));
+  try {
+    for (let i = 0; i < total; i++) {
+      const buf = new Uint8Array(await f.slice(i * P, (i + 1) * P).arrayBuffer()); let bin = ""; for (let k = 0; k < buf.length; k += 8192) bin += String.fromCharCode.apply(null, buf.subarray(k, k + 8192));
+      $("#arqProg").textContent = `📤 mandando ${f.name}… ${Math.round((i / total) * 100)}%`;
+      const r = await Ponte.send("pcGravar", { nome: f.name, i, total, b64: btoa(bin) }, { timeout: 60000 });
+      if (r.fim) { $("#arqProg").textContent = `✅ ${f.name} tá no PC em ${r.caminho}`; toast("📤 arquivo no PC!"); }
+    }
+    if (arqAtual && /\\Dark$/i.test(arqAtual)) arqListar();
+  } catch (e) { $("#arqProg").textContent = "❌ " + e.message; }
+};
 
 // ---------- 📲 widget da tela inicial ----------
 async function widgetCfg() {
