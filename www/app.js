@@ -125,7 +125,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") { loadStatus(); loadNotif(); } if (t === "coins") loadCoins(); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
+  if (t === "painel") { loadStatus(); loadNotif(); } if (t === "coins") loadCoins(); if (t === "galera") gAbrir(gAba); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -134,7 +134,7 @@ document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.data
 async function loadStatus() {
   try {
     const s = await Ponte.send("status", {}, { timeout: 25000 });
-    document.body.classList.toggle("naoAdm", !s.perm?.admin);
+    document.body.classList.toggle("naoAdm", !s.perm?.admin); document.body.classList.toggle("naoStaff", !(s.perm && s.perm.staff));
     $("#botName").textContent = s.bot || "Dark";
     if (s.avatar) $("#botAvatar").innerHTML = `<img src="${esc(s.avatar)}" alt="">`;
     $("#sPing").textContent = s.ping >= 0 ? s.ping + "ms" : "–"; $("#sUp").textContent = fmtUp(s.uptime); $("#sRam").textContent = s.ramMB + "MB";
@@ -435,7 +435,7 @@ async function loadNotif() {
 function renderNotif() {
   const d = notifD; if (!d) return;
   $("#nCall").value = d.call; $("#nAmigosBox").style.display = d.call === "amigos" ? "" : "none";
-  $("#nPc").checked = d.pc !== false; $("#nMencao").checked = d.mencao; $("#nLives").checked = d.lives; $("#nPromos").checked = d.promos; $("#nDaily").checked = d.daily;
+  $("#nPc").checked = d.pc !== false; $("#nGols").checked = d.gols !== false; $("#nMencao").checked = d.mencao; $("#nLives").checked = d.lives; $("#nPromos").checked = d.promos; $("#nDaily").checked = d.daily;
   $("#nDailyHora").value = d.dailyHora; $("#nSil0").value = d.silencio[0]; $("#nSil1").value = d.silencio[1];
   const nome = id => (membrosCache.find(m => m.id === id) || {}).nome || "…";
   $("#nAmigos").innerHTML = d.amigos.length ? d.amigos.map(id => `<button class="chip" data-tira="${esc(id)}">✕ ${esc(nome(id))}</button>`).join("") : `<span class="muted">ninguém ainda — adiciona aqui embaixo</span>`;
@@ -443,7 +443,7 @@ function renderNotif() {
 }
 async function salvaNotif(p) { try { notifD = await Ponte.send("notifSet", p, { timeout: 20000 }); renderNotif(); } catch (e) { toast("❌ " + e.message); } }
 $("#nCall").onchange = () => salvaNotif({ call: $("#nCall").value });
-[["#nMencao", "mencao"], ["#nLives", "lives"], ["#nPromos", "promos"], ["#nDaily", "daily"], ["#nPc", "pc"]].forEach(([s, k]) => $(s).onchange = () => salvaNotif({ [k]: $(s).checked }));
+[["#nMencao", "mencao"], ["#nLives", "lives"], ["#nPromos", "promos"], ["#nDaily", "daily"], ["#nPc", "pc"], ["#nGols", "gols"]].forEach(([s, k]) => $(s).onchange = () => salvaNotif({ [k]: $(s).checked }));
 $("#nDailyHora").onchange = () => salvaNotif({ dailyHora: +$("#nDailyHora").value });
 $("#nSil0").onchange = $("#nSil1").onchange = () => salvaNotif({ silencio: [+$("#nSil0").value, +$("#nSil1").value] });
 $("#nAmigoIn").oninput = () => carregaMembros($("#nAmigoIn").value);
@@ -469,6 +469,8 @@ async function checaPendente() {
     else if (acao === "falar") { go("chat"); toast("🎙️ segura o microfone e fala", 4000); }
     else if (acao === "discord") runPhone([{ tipo: "abrir", nome: "discord" }]);
     else if (acao === "call") go("painel");
+    else if (acao === "galera") go("galera");
+    else if (acao === "staff") { go("galera"); gAbrir("staff"); }
   } catch (_) {}
 }
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Ponte.T) checaPendente(); });
@@ -565,6 +567,134 @@ $("#arqUp").onchange = async () => {
     if (arqAtual && /\\Dark$/i.test(arqAtual)) arqListar();
   } catch (e) { $("#arqProg").textContent = "❌ " + e.message; }
 };
+
+// ---------- 👥 GALERA ----------
+let gAba = "perfil";
+const dt = ms => new Date(ms).toLocaleString("pt-BR", { weekday: "short", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+function gAbrir(a) {
+  gAba = a; document.querySelectorAll("#gSub [data-g]").forEach(b => b.classList.toggle("sel", b.dataset.g === a));
+  document.querySelectorAll(".gsec").forEach(x => x.classList.toggle("on", x.id === "g-" + a));
+  ({ perfil: () => verPerfil(), conq: loadConq, mural: loadMural, agenda: loadAgenda, enq: loadEnq, fut: loadFut, staff: loadStaff })[a]();
+}
+document.querySelectorAll("#gSub [data-g]").forEach(b => b.onclick = () => gAbrir(b.dataset.g));
+// 👤 perfil
+async function verPerfil(id = null) {
+  try {
+    const p = await Ponte.send("perfil", { id }, { timeout: 25000 }); const meu = !id;
+    $("#perfCard").innerHTML = `<div class="row"><img class="av" src="${esc(p.avatar)}" alt=""><div style="flex:1"><div style="font-size:20px;font-weight:800">${esc(p.nome)}</div><div class="muted">${p.time ? `${p.time.emoji ? `<img src="${esc(p.time.emoji)}" style="width:18px;height:18px;vertical-align:middle">` : "⚽"} ${esc(p.time.nome)} • ` : ""}⭐ nível ${p.lvl} • #${p.pos || "-"}</div></div></div>` +
+      (p.bio ? `<div style="margin:10px 0;font-style:italic">“${esc(p.bio)}”</div>` : "") +
+      `<div class="muted" style="font-size:13px;margin-top:8px">💰 ${fmtN(p.coins)} • 💬 ${fmtN(p.msgs)} msgs • 🎧 ${Math.floor(p.vozMin / 60)}h de call${p.desde ? ` • no servidor desde ${new Date(p.desde).toLocaleDateString("pt-BR")}` : ""}</div>` +
+      (p.jogos.length ? `<div class="chips" style="margin-top:8px">${p.jogos.map(j => `<span class="chip">🎮 ${esc(j)}</span>`).join("")}</div>` : "") +
+      `<div style="font-size:24px;margin-top:8px">${p.conquistas.map(c => `<span title="${esc(c.nome)}">${c.emoji}</span>`).join(" ") || '<span class="muted" style="font-size:13px">sem conquistas ainda</span>'}</div>` +
+      (meu ? "" : `<div class="row" style="margin-top:10px"><button class="btn" id="perfMeu" style="flex:1">↩️ Meu perfil</button><button class="btn bad" id="perfDen" style="flex:1">🚩 Denunciar</button></div>`);
+    $("#perfEdit").style.display = meu ? "" : "none";
+    if (meu) { $("#perfBio").value = p.bio; $("#perfJogos").value = p.jogos.join(", "); }
+    else { $("#perfMeu").onclick = () => verPerfil(); $("#perfDen").onclick = async () => { const m = prompt(`Por que você tá denunciando ${p.nome}? (só a staff vê)`); if (!m) return; try { await Ponte.send("denunciar", { alvo: p.id, motivo: m }, { timeout: 20000 }); toast("🚩 denúncia enviada pra staff"); } catch (e) { toast("❌ " + e.message); } }; }
+  } catch (e) { $("#perfCard").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+$("#perfSalvar").onclick = async () => { try { await Ponte.send("perfilSalvar", { bio: $("#perfBio").value, jogos: $("#perfJogos").value.split(",") }, { timeout: 20000 }); toast("✅ perfil salvo"); verPerfil(); } catch (e) { toast("❌ " + e.message); } };
+$("#perfBusca").oninput = () => carregaMembros($("#perfBusca").value);
+$("#perfVer").onclick = () => { const id = idDoMembro($("#perfBusca").value); if (!id) return toast("escolhe a pessoa da lista"); verPerfil(id); };
+// 🏆 conquistas
+async function loadConq() {
+  try { const r = await Ponte.send("conquistas", {}, { timeout: 20000 }); const tem = r.lista.filter(c => c.t).length;
+    $("#conqLista").innerHTML = `<div class="muted" style="margin-bottom:6px">${tem} de ${r.lista.length}</div>` + r.lista.map(c => `<div class="conq${c.t ? "" : " off"}"><span class="e">${c.emoji}</span><div style="flex:1"><b>${esc(c.nome)}</b><div class="muted" style="font-size:12px">${esc(c.desc)}${c.t ? ` • ✅ ${new Date(c.t).toLocaleDateString("pt-BR")}` : ""}</div></div><small class="muted">${c.quantos} 👤</small></div>`).join("");
+  } catch (e) { $("#conqLista").textContent = "❌ " + e.message; }
+}
+// 📸 mural
+async function loadMural() {
+  try { const r = await Ponte.send("mural", {}, { timeout: 30000 });
+    $("#muralLista").innerHTML = !r.canal ? "a staff ainda não escolheu o canal do mural (manda <b>!mural canal</b> no canal certo)" : r.fotos.map(f => `<div class="foto"><img src="${esc(f.url)}" loading="lazy" alt=""><div><b>${esc(f.autor)}</b> <small>${dt(f.t)}</small></div>${f.legenda ? `<div>${esc(f.legenda)}</div>` : ""}</div>`).join("") || "nenhuma foto ainda — posta a primeira!";
+  } catch (e) { $("#muralLista").textContent = "❌ " + e.message; }
+}
+function comprimir(file, max = 1280, q = .8) {
+  return new Promise((res, rej) => { const img = new Image(); img.onload = () => { const k = Math.min(1, max / Math.max(img.width, img.height)); const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); res(c.toDataURL("image/jpeg", q).split(",")[1]); URL.revokeObjectURL(img.src); }; img.onerror = () => rej(new Error("não consegui abrir a imagem")); img.src = URL.createObjectURL(file); });
+}
+$("#muralFoto").onchange = async () => {
+  const f = $("#muralFoto").files[0]; $("#muralFoto").value = ""; if (!f) return;
+  try { toast("📸 enviando…"); let b = await comprimir(f); if (b.length > 1300000) b = await comprimir(f, 960, .6);
+    await Ponte.send("muralPostar", { b64: b, legenda: $("#muralLeg").value, nome: "foto.jpg" }, { timeout: 60000 }); $("#muralLeg").value = ""; toast("✅ postado no mural!"); loadMural(); }
+  catch (e) { toast("❌ " + e.message); }
+};
+// 📅 agenda
+function renderAgenda(l) {
+  $("#agLista").innerHTML = l.map(e => `<div style="flex-direction:column;align-items:stretch"><div class="row"><b style="flex:1">${esc(e.titulo)}</b><small class="muted">${dt(e.quando)}</small></div>${e.desc ? `<div class="muted" style="font-size:13px">${esc(e.desc)}</div>` : ""}<div class="muted" style="font-size:12px">por ${esc(e.por)} • ✅ ${e.vao.length}: ${esc(e.vao.join(", "))}</div><div class="row" style="margin-top:6px"><button class="btn${e.euVou ? " p" : ""}" data-agv="${e.id}" style="flex:1">${e.euVou ? "✅ Vou" : "Vou"}</button><button class="btn" data-agn="${e.id}" style="flex:1">Não vou</button>${e.meu ? `<button class="btn bad" data-agx="${e.id}">🗑️</button>` : ""}</div></div>`).join("") || `<div class="muted">nada marcado ainda</div>`;
+  $("#agLista").querySelectorAll("[data-agv]").forEach(b => b.onclick = () => agVou(b.dataset.agv, true));
+  $("#agLista").querySelectorAll("[data-agn]").forEach(b => b.onclick = () => agVou(b.dataset.agn, false));
+  $("#agLista").querySelectorAll("[data-agx]").forEach(b => b.onclick = async () => { if (!confirm("Cancelar o evento?")) return; try { renderAgenda((await Ponte.send("agendaApagar", { id: b.dataset.agx }, { timeout: 20000 })).lista); } catch (e) { toast("❌ " + e.message); } });
+}
+async function loadAgenda() { try { renderAgenda((await Ponte.send("agenda", {}, { timeout: 20000 })).lista); } catch (e) { $("#agLista").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; } }
+async function agVou(id, vou) { try { renderAgenda((await Ponte.send("agendaVou", { id, vou }, { timeout: 20000 })).lista); } catch (e) { toast("❌ " + e.message); } }
+$("#agCriar").onclick = async () => {
+  const q = $("#agQuando").value ? new Date($("#agQuando").value).getTime() : 0; if (!$("#agTitulo").value.trim() || !q) return toast("põe o nome e a data");
+  try { renderAgenda((await Ponte.send("agendaCriar", { titulo: $("#agTitulo").value, quando: q, desc: $("#agDesc").value }, { timeout: 25000 })).lista); $("#agTitulo").value = $("#agDesc").value = ""; toast("📅 marcado! avisei a galera"); } catch (e) { toast("❌ " + e.message); }
+};
+// 📊 enquetes
+function renderEnq(l) {
+  $("#eqLista").innerHTML = l.map(q => `<div class="card"><h2>📊 ${esc(q.pergunta)}</h2><div class="muted" style="font-size:12px;margin-bottom:6px">por ${esc(q.por)} • ${q.total} voto(s) • ${q.aberta ? "acaba " + dt(q.fim) : "encerrada"}</div>${q.opcoes.map((o, i) => { const pct = q.total ? Math.round(o.n / q.total * 100) : 0; return `<button class="btn opt${q.meuVoto === i ? " p" : ""}" data-eq="${q.id}" data-i="${i}" ${q.aberta ? "" : "disabled"}><i style="width:${pct}%"></i><span>${q.meuVoto === i ? "✅ " : ""}${esc(o.o)} — ${o.n} (${pct}%)</span></button>`; }).join("")}</div>`).join("") || `<div class="card muted">nenhuma enquete ainda</div>`;
+  $("#eqLista").querySelectorAll("[data-eq]").forEach(b => b.onclick = async () => { try { renderEnq((await Ponte.send("enqueteVotar", { id: b.dataset.eq, i: +b.dataset.i }, { timeout: 20000 })).lista); } catch (e) { toast("❌ " + e.message); } });
+}
+async function loadEnq() { try { renderEnq((await Ponte.send("enquetes", {}, { timeout: 20000 })).lista); } catch (e) { $("#eqLista").innerHTML = `<div class="card muted">❌ ${esc(e.message)}</div>`; } }
+$("#eqCriar").onclick = async () => { try { renderEnq((await Ponte.send("enqueteCriar", { pergunta: $("#eqPerg").value, opcoes: $("#eqOpc").value.split("\n"), horas: +$("#eqHoras").value }, { timeout: 25000 })).lista); $("#eqPerg").value = $("#eqOpc").value = ""; toast("📊 enquete criada (também foi pro Discord)"); } catch (e) { toast("❌ " + e.message); } };
+// ⚽ futebol + bolão
+const logo = u => u ? `<img src="${esc(u)}" alt="">` : "⚽";
+async function loadFut() {
+  try {
+    const r = await Ponte.send("futebol", {}, { timeout: 40000 });
+    $("#futTitulo").textContent = `⚽ ${r.time.nome}`; $("#futInfo").textContent = r.time.padrao ? "sem cargo de time no Discord — mostrando o Timão" : "pelo teu cargo de time no Discord";
+    const v = r.vivo;
+    $("#futVivo").style.display = v ? "" : "none";
+    if (v) $("#futVivo").innerHTML = `<h2>${v.estado === "in" ? "🔴 AO VIVO" : v.fim ? "🏁 Fim de jogo" : "⏰ Daqui a pouco"} • ${esc(v.ligaNome)} ${v.relogio ? "• " + esc(v.relogio) : ""}</h2><div class="placar"><div>${logo(v.casaLogo)}<div>${esc(v.casa)}</div></div><div class="gol">${v.gc ?? "-"} x ${v.gf ?? "-"}</div><div>${logo(v.foraLogo)}<div>${esc(v.fora)}</div></div></div>${(v.gols || []).length ? `<div class="muted" style="font-size:12px;margin-top:6px">⚽ ${v.gols.map(g => esc(`${g.quem} ${g.min}`)).join(" • ")}</div>` : ""}`;
+    $("#futProx").innerHTML = r.proximos.map(j => `<div style="flex-direction:column;align-items:stretch"><div class="row"><b style="flex:1">${esc(j.casa)} x ${esc(j.fora)}</b><small class="muted">${dt(j.data)}</small></div><div class="muted" style="font-size:12px">${esc(j.ligaNome)}</div>${j.aberto ? `<div class="row palp" style="margin-top:6px"><span style="flex:1;font-size:13px">${j.palpite ? `teu palpite: <b>${j.palpite.gc} x ${j.palpite.gf}</b>` : "teu palpite:"}</span><input type="number" min="0" max="20" data-pc="${j.id}" value="${j.palpite ? j.palpite.gc : ""}"> x <input type="number" min="0" max="20" data-pf="${j.id}" value="${j.palpite ? j.palpite.gf : ""}"><button class="btn p" data-palp="${j.id}">🎯</button></div>` : `<div class="muted" style="font-size:12px">${j.palpite ? `teu palpite: ${j.palpite.gc} x ${j.palpite.gf}` : "palpite fechado"}</div>`}</div>`).join("") || `<div class="muted">sem jogos marcados</div>`;
+    $("#futProx").querySelectorAll("[data-palp]").forEach(b => b.onclick = async () => { const id = b.dataset.palp; try { const x = await Ponte.send("palpite", { jogo: id, gc: +$(`[data-pc="${id}"]`).value, gf: +$(`[data-pf="${id}"]`).value }, { timeout: 20000 }); toast("🎯 palpite salvo: " + x.jogo); loadFut(); } catch (e) { toast("❌ " + e.message); } });
+    $("#futUlt").innerHTML = r.ultimos.map(j => `<div><span style="flex:1">${esc(j.casa)} <b>${j.gc} x ${j.gf}</b> ${esc(j.fora)}</span><small class="muted">${new Date(j.data).toLocaleDateString("pt-BR")}</small></div>`).join("") || `<div class="muted">—</div>`;
+    $("#futTabT").textContent = "🏆 " + r.tabela.nome;
+    $("#futTab").innerHTML = r.tabela.linhas.map(l => `<div class="${l.id === r.time.espn ? "eu" : ""}" style="${l.id === r.time.espn ? "color:var(--acc);font-weight:800" : ""}"><span style="width:26px">${l.pos}</span><span style="flex:1">${esc(l.time)}</span><b>${l.pts}</b><small class="muted" style="width:46px;text-align:right">${l.j ?? ""}j</small></div>`).join("") || `<div class="muted">—</div>`;
+    $("#futBolao").innerHTML = r.bolao.top.map(x => `<div><span style="width:26px">${x.pos}</span><span style="flex:1${x.eu ? ";color:var(--acc);font-weight:800" : ""}">${esc(x.nome)}</span><b>${x.pts} pts</b><small class="muted" style="margin-left:6px">🎯${x.exatos}</small></div>`).join("") || `<div class="muted">ninguém pontuou ainda — dá teu palpite!</div>`;
+  } catch (e) { $("#futProx").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+// 🛡️ staff
+async function loadStaff() {
+  try { const s = await Ponte.send("staffStatus", {}, { timeout: 20000 }); $("#stfStatus").innerHTML = `${s.trancado ? `🔒 <b>trancado</b> desde ${dt(s.trancado.t)} (${s.trancado.canais} canais)` : "🔓 servidor aberto"} • 🚩 ${s.abertas} denúncia(s) aberta(s) • 👥 ${s.entradasMin} entrada(s) no último minuto${s.canal ? "" : "<br>⚠️ escolhe o canal dos alertas: <b>!staff canal</b>"}`; } catch (e) { $("#stfStatus").textContent = "❌ " + e.message; return; }
+  loadDen(); loadStats();
+}
+async function loadDen() {
+  try { const r = await Ponte.send("denuncias", {}, { timeout: 20000 });
+    $("#stfDen").innerHTML = r.lista.map(d => `<div style="flex-direction:column;align-items:stretch;${d.status !== "aberta" ? "opacity:.5" : ""}"><div><b>${esc(d.alvoNome)}</b> <small class="muted">por ${esc(d.autorNome)} • ${dt(d.t)}${d.canal ? " • #" + esc(d.canal) : ""}</small></div><div>${esc(d.motivo)}</div>${d.status === "aberta" ? `<div class="row" style="margin-top:6px"><button class="btn" data-fic="${d.alvo}" data-n="${esc(d.alvoNome)}" style="flex:1">🔨 Moderar</button><button class="btn" data-res="${d.id}">✅</button><button class="btn" data-ign="${d.id}">🙈</button></div>` : `<small class="muted">${d.status}</small>`}</div>`).join("") || `<div class="muted">nenhuma denúncia 🎉</div>`;
+    $("#stfDen").querySelectorAll("[data-fic]").forEach(b => b.onclick = () => { $("#stfAlvo").value = b.dataset.n; verFicha(b.dataset.fic); });
+    $("#stfDen").querySelectorAll("[data-res],[data-ign]").forEach(b => b.onclick = async () => { await Ponte.send("denunciaResolver", { id: b.dataset.res || b.dataset.ign, status: b.dataset.res ? "resolvida" : "ignorada" }, { timeout: 20000 }).catch(e => toast("❌ " + e.message)); loadDen(); });
+  } catch (e) { $("#stfDen").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+$("#stfAlvo").oninput = () => carregaMembros($("#stfAlvo").value);
+$("#stfFichaBtn").onclick = () => { const id = idDoMembro($("#stfAlvo").value); if (!id) return toast("escolhe a pessoa da lista"); verFicha(id); };
+async function verFicha(id) {
+  try { const f = await Ponte.send("ficha", { id }, { timeout: 20000 }); renderFicha(f); } catch (e) { $("#stfFicha").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+function renderFicha(f) {
+  $("#stfFicha").innerHTML = `<div class="row"><img class="av" style="width:40px;height:40px" src="${esc(f.avatar)}" alt=""><div style="flex:1"><b>${esc(f.nome)}</b><div class="muted" style="font-size:12px">${f.conta ? "conta de " + new Date(f.conta).toLocaleDateString("pt-BR") : ""}${f.entrou ? " • entrou " + new Date(f.entrou).toLocaleDateString("pt-BR") : ""}${f.castigoAte ? " • 🔇 castigo até " + dt(f.castigoAte) : ""}</div></div></div>
+    <input id="modMotivo" placeholder="motivo" maxlength="300" style="margin-top:8px"><div class="row" style="margin-top:6px"><select id="modMin"><option value="5">5 min</option><option value="10">10 min</option><option value="60">1 hora</option><option value="1440">1 dia</option><option value="10080">7 dias</option></select><button class="btn" data-mod="mutar" style="white-space:nowrap">🔇 Castigo</button></div>
+    <div class="grid" style="grid-template-columns:repeat(4,1fr);margin-top:6px"><button class="btn" data-mod="aviso">⚠️ Aviso</button><button class="btn" data-mod="desmutar">🔊 Tirar</button><button class="btn bad" data-mod="expulsar">👢</button><button class="btn bad" data-mod="banir">🔨</button></div>
+    <div style="margin-top:8px">${f.hist.map(h => `<div class="muted" style="font-size:12px">• ${dt(h.t)} — <b>${esc(h.tipo)}</b>${h.minutos ? ` ${h.minutos} min` : ""} por ${esc(h.porNome)}: ${esc(h.motivo || "")}</div>`).join("") || '<div class="muted" style="font-size:12px">ficha limpa</div>'}</div>`;
+  $("#stfFicha").querySelectorAll("[data-mod]").forEach(b => b.onclick = async () => {
+    const acao = b.dataset.mod; if (["expulsar", "banir"].includes(acao) && !confirm(`${acao === "banir" ? "Banir" : "Expulsar"} ${f.nome}?`)) return;
+    try { const r = await Ponte.send("moderar", { alvo: f.id, acao, minutos: +$("#modMin").value, motivo: $("#modMotivo").value }, { timeout: 25000 }); toast(r.msg); renderFicha(r.ficha); } catch (e) { toast("❌ " + e.message); }
+  });
+}
+$("#stfTrancar").onclick = async () => { if (!confirm("Trancar o servidor? Ninguém sem cargo de staff vai conseguir mandar mensagem.")) return; try { await Ponte.send("trancar", {}, { timeout: 60000 }); toast("🔒 trancado"); loadStaff(); } catch (e) { toast("❌ " + e.message); } };
+$("#stfDestrancar").onclick = async () => { try { await Ponte.send("destrancar", {}, { timeout: 60000 }); toast("🔓 destrancado"); loadStaff(); } catch (e) { toast("❌ " + e.message); } };
+async function loadStats() {
+  try {
+    const s = await Ponte.send("stats", {}, { timeout: 25000 }); const mx = a => Math.max(1, ...a);
+    const bars = a => `<div class="hbars">${a.map((n, h) => `<i title="${h}h: ${n}" style="height:${Math.round(n / mx(a) * 100)}%"></i>`).join("")}</div><div class="row muted" style="font-size:10px"><span style="flex:1">0h</span><span style="flex:1;text-align:center">12h</span><span>23h</span></div>`;
+    const pico = a => { const i = a.indexOf(Math.max(...a)); return Math.max(...a) ? `${i}h` : "—"; };
+    const cresc = s.membros.length > 1 ? s.membros.at(-1).n - s.membros[0].n : 0;
+    $("#stfStats").innerHTML = `<div class="muted" style="font-size:13px">👥 ${s.total} membros${s.membros.length > 1 ? ` (${cresc >= 0 ? "+" : ""}${cresc} em ${s.membros.length} dias)` : ""}</div>
+      <h2 style="margin-top:10px">💬 Mensagens por hora (7 dias) • pico ${pico(s.porHora)}</h2>${bars(s.porHora)}
+      <h2 style="margin-top:10px">🎧 Gente na call por hora • pico ${pico(s.vozHora)}</h2>${bars(s.vozHora)}
+      <h2 style="margin-top:10px">🗣️ Quem mais fala (semana)</h2>${s.falantes.map((x, i) => `<div class="row" style="font-size:13px"><span style="flex:1">${i + 1}. ${esc(x.nome)}</span><b>${fmtN(x.v)}</b></div>`).join("") || "—"}
+      <h2 style="margin-top:10px">🎧 Mais tempo de call (semana)</h2>${s.call.map((x, i) => `<div class="row" style="font-size:13px"><span style="flex:1">${i + 1}. ${esc(x.nome)}</span><b>${Math.floor(x.v / 60)}h${String(x.v % 60).padStart(2, "0")}</b></div>`).join("") || "—"}`;
+  } catch (e) { $("#stfStats").textContent = "❌ " + e.message; }
+}
 
 // ---------- 📲 widget da tela inicial ----------
 async function widgetCfg() {
