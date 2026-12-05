@@ -131,6 +131,11 @@ body.naoStaff .staffOnly{display:none!important}
 .opt{position:relative;overflow:hidden;width:100%;text-align:left;margin:4px 0}.opt i{position:absolute;left:0;top:0;bottom:0;background:var(--acc);opacity:.25}.opt span{position:relative}
 .hbars{display:flex;align-items:flex-end;gap:2px;height:90px}.hbars i{flex:1;background:var(--acc);border-radius:3px 3px 0 0;min-height:2px}
 .palp input{width:46px;text-align:center;padding:6px}
+.sons{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.sons button{padding:12px 4px;font-size:13px}
+#carro{position:fixed;inset:0;background:#000;z-index:80;display:none;flex-direction:column;padding:18px;gap:14px}#carro.on{display:flex}
+#carro .big{flex:1;font-size:30px;border-radius:24px;border:0;background:var(--card2);color:#fff;font-weight:800}#carro .mic{flex:2;background:var(--acc)}#carro .mic.rec{background:var(--bad)}
+#carroTxt{color:#ddd;font-size:20px;min-height:60px;text-align:center}
+.dias button{min-width:38px}
 </style>
 </head>
 <body class="naoAdm naoStaff">
@@ -190,6 +195,19 @@ body.naoStaff .staffOnly{display:none!important}
         <div class="set"><div>Sempre escutando<small id="escutaTxt">fala "Dark" ou "Jarvis" e o pedido, mesmo com a tela desligada</small></div><label class="switch"><input type="checkbox" id="optEscuta"><i></i></label></div>
       </div>
       <div class="card"><h2>Lembretes</h2><div class="list" id="lembList"><div class="muted">carregando…</div></div><div class="muted" style="margin-top:8px">pede no chat: <i>me lembra amanhã às 20h de ver o jogo</i> • <i>me acorda às 7h</i></div></div>
+      <button class="btn p" id="carroBtn" style="width:100%;margin-bottom:12px;padding:14px;font-size:16px">🚗 Modo carro</button>
+      <div class="card"><h2>☀️ Resumo</h2><div id="resumoBox" class="muted">carregando…</div><button class="btn" id="resumoBtn" style="width:100%;margin-top:8px">🔄 Resumir as últimas 12 horas</button></div>
+      <div class="card"><h2>⏰ Rotinas</h2><div id="rotLista" class="list"></div>
+        <details style="margin-top:8px"><summary class="btn" style="list-style:none;text-align:center">➕ Nova rotina</summary>
+          <input id="rotNome" maxlength="40" placeholder="nome (ex.: Jogatina)" style="margin-top:8px"><div class="row" style="margin-top:6px"><span>às</span><input id="rotHora" type="time" value="19:00"></div>
+          <div class="chips dias" id="rotDias" style="margin-top:6px"></div>
+          <label class="l">O que fazer</label>
+          <div class="row"><input type="checkbox" id="raJogar" style="width:auto"><span style="white-space:nowrap">🎮 Jogar</span><input id="raJogarT" placeholder="Minecraft"></div>
+          <div class="row" style="margin-top:4px"><input type="checkbox" id="raPc" style="width:auto"><span>🖥️ Só ligar o PC</span></div>
+          <div class="row" style="margin-top:4px"><input type="checkbox" id="raAvisar" style="width:auto"><span style="white-space:nowrap">📢 Avisar</span><input id="raAvisarT" placeholder="bora pra call!"></div>
+          <div class="row" style="margin-top:4px"><input type="checkbox" id="raLembrar" style="width:auto"><span style="white-space:nowrap">⏰ Lembrar</span><input id="raLembrarT" placeholder="tomar água"></div>
+          <div class="row" style="margin-top:4px"><input type="checkbox" id="raMusica" style="width:auto"><span style="white-space:nowrap">🎵 Tocar</span><input id="raMusicaT" placeholder="playlist do rock"></div>
+          <button class="btn p" id="rotSalvar" style="width:100%;margin-top:8px">Salvar rotina</button></details></div>
       <div class="card" id="notifCard"><h2>🔔 Notificações</h2>
         <div class="set"><div>Receber com o app fechado<small id="pushTxt">deixa o Dark te avisar mesmo com o app fechado (fica um ícone discreto na barra com o atalho 🎙️ falar com o Dark)</small></div><label class="switch"><input type="checkbox" id="optPush"><i></i></label></div>
         <label class="l">🎧 Avisar quando entrar na call</label>
@@ -200,6 +218,7 @@ body.naoStaff .staffOnly{display:none!important}
         <div class="set"><div>🎁 Jogo grátis e promoções</div><label class="switch"><input type="checkbox" id="nPromos"><i></i></label></div>
         <div class="set"><div>🎁 Daily liberado<small>a partir das <select id="nDailyHora" style="width:auto;display:inline;padding:2px 6px"></select></small></div><label class="switch"><input type="checkbox" id="nDaily"><i></i></label></div>
         <div class="set"><div>⚽ Gols e jogos do meu time</div><label class="switch"><input type="checkbox" id="nGols"><i></i></label></div>
+        <div class="set"><div>☀️ Resumo de bom dia (8h)</div><label class="switch"><input type="checkbox" id="nResumo"><i></i></label></div>
         <div class="set"><div>🔒 Quando ligarem ou destravarem meu PC</div><label class="switch"><input type="checkbox" id="nPc"><i></i></label></div>
         <div class="set"><div>🌙 Silêncio<small>de <select id="nSil0" style="width:auto;display:inline;padding:2px 6px"></select> até <select id="nSil1" style="width:auto;display:inline;padding:2px 6px"></select> (não incomoda)</small></div></div>
       </div>
@@ -384,7 +403,17 @@ body.naoStaff .staffOnly{display:none!important}
         <div class="row"><input id="playIn" placeholder="nome da música ou link"><button class="btn p" id="playBtn">Tocar</button></div>
         <div class="chips" style="margin-top:10px" id="plChips"></div>
       </div>
-      <div class="card"><h2>Fila (toca numa pra pular pra ela)</h2><div class="list q" id="queue"><div class="muted">vazia</div></div></div>
+      <div class="card"><h2>Fila (toca numa pra pular pra ela • 👍 curte)</h2><div class="list q" id="queue"><div class="muted">vazia</div></div>
+        <button class="btn" id="votoPular" style="width:100%;margin-top:8px">⏭️ Votar pra pular</button></div>
+      <div class="card"><h2>🔊 Soundboard</h2><div class="sons" id="sons"><div class="muted">carregando…</div></div>
+        <div class="staffOnly" style="margin-top:10px"><div class="row"><input id="somNome" maxlength="32" placeholder="nome do som"><input id="somEmoji" maxlength="4" placeholder="😂" style="width:60px"></div><label class="btn" style="display:block;text-align:center;margin-top:6px">➕ Adicionar som (mp3/ogg até 512 KB, 5 s)<input type="file" id="somArq" accept="audio/*" style="display:none"></label></div></div>
+      <div class="card"><h2>🎮 Adivinha a música</h2><div id="jogoEst" class="muted">nenhum jogo rolando</div>
+        <div class="row" style="margin-top:8px"><button class="btn p" id="jogoIni" style="flex:1">▶ Começar (10 s)</button><button class="btn" id="jogoFim" style="flex:1">🏁 Encerrar</button></div>
+        <div class="row" style="margin-top:8px"><input id="jogoPalp" placeholder="teu palpite (nome da música)"><button class="btn p" id="jogoPalpBtn">Chutar</button></div></div>
+      <div class="card"><h2>🎙️ Call</h2>
+        <div class="row"><button class="btn p" id="radioBtn" style="flex:1">📻 Ouvir a call</button><button class="btn" id="trechoBtn" style="flex:1">💾 Salvar últimos 30 s</button></div><div id="radioTxt" class="muted" style="font-size:12px;margin-top:6px"></div>
+        <div class="set"><div>🌎 Tradutor da call<small>quem falar em outra língua, o Dark traduz pro português</small></div><label class="switch"><input type="checkbox" id="optTrad"><i></i></label></div>
+        <div class="set staffOnly"><div>🔴 Gravador (staff)<small>guarda só os últimos 30 s da call, pra salvar um momento — avisa todo mundo na call</small></div><label class="switch"><input type="checkbox" id="optGrav"><i></i></label></div></div>
     </section>
 
     <section data-tab="servidor" class="hidden">
@@ -419,6 +448,11 @@ body.naoStaff .staffOnly{display:none!important}
     </section>
   </main>
 
+  <div id="carro"><div class="row"><b style="flex:1;font-size:22px">🚗 Modo carro</b><button class="btn" id="carroSair" style="font-size:20px">✕</button></div>
+    <div id="carroTxt">segura o botão e fala: "toca minha playlist", "manda no grupo que tô chegando"…</div>
+    <button class="big mic" id="carroMic">🎙️ Segura e fala</button>
+    <div class="row" style="flex:1;gap:14px"><button class="big" id="carroPlay">⏯</button><button class="big" id="carroProx">⏭</button></div>
+    <div class="row" style="flex:1;gap:14px"><button class="big" id="carroChegando" style="font-size:22px">📢 Tô chegando</button><button class="big" id="carroJogar" style="font-size:22px">🎮 Jogar</button></div></div>
   <nav id="nav" class="hidden">
     <button data-go="painel" class="sel"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Painel</button>
     <button data-go="coins"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .8 3 2-1.3 2-3 2c-1.4 0-2.6-.6-3-1.6M12 6v2m0 8v2"/></svg>Coins</button>
