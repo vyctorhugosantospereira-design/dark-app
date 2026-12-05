@@ -259,11 +259,175 @@ namespace DarkPC
         }
         static void Destravar() { if (lockHwnd != IntPtr.Zero) PostMessageW(lockHwnd, WM_APP_UNLOCK, IntPtr.Zero, IntPtr.Zero); travado = false; }
 
+        // ---------- 📊 MONITOR: CPU, RAM, disco, temperatura, GPU, tempo ligado, o que mais pesa ----------
+        [DllImport("kernel32.dll")] static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+        [StructLayout(LayoutKind.Sequential)] struct MEMSTAT { public uint len, load; public ulong total, avail, tpf, apf, tv, av, ave; }
+        [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MEMSTAT m);
+        static double cpuUso()
+        {
+            GetSystemTimes(out var i1, out var k1, out var u1); Thread.Sleep(400); GetSystemTimes(out var i2, out var k2, out var u2);
+            double tot = (k2 - k1) + (u2 - u1), idle = i2 - i1; return tot <= 0 ? 0 : Math.Round(Math.Max(0, Math.Min(100, (tot - idle) * 100.0 / tot)), 1);
+        }
+        static string PS(string script, int ms = 8000)
+        {
+            try
+            {
+                var enc = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
+                var psi = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " + enc) { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true };
+                using var p = Process.Start(psi); var o = p.StandardOutput.ReadToEndAsync();
+                if (!p.WaitForExit(ms)) { try { p.Kill(true); } catch { } return ""; }
+                return (o.Result ?? "").Trim();
+            }
+            catch { return ""; }
+        }
+        static double? tempCache; static double? gpuCache; static long tempEm, gpuEm;
+        static double? Temperatura()
+        {
+            var agora = Environment.TickCount64; if (agora - tempEm < 60000) return tempCache; tempEm = agora;
+            var o = PS("try{$t=Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop|Select-Object -First 1;[math]::Round($t.CurrentTemperature/10-273.15,1)}catch{''}", 6000);
+            tempCache = double.TryParse(o.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) && v > 5 && v < 120 ? v : (double?)null;
+            return tempCache;
+        }
+        static double? Gpu()
+        {
+            var agora = Environment.TickCount64; if (agora - gpuEm < 15000) return gpuCache; gpuEm = agora;
+            var o = PS("try{$s=(Get-Counter '\\GPU Engine(*engtype_3D)\\Utilization Percentage' -ErrorAction Stop).CounterSamples|Measure-Object CookedValue -Sum;[math]::Round([math]::Min(100,$s.Sum),1)}catch{''}", 7000);
+            gpuCache = double.TryParse(o.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var v) ? v : (double?)null;
+            return gpuCache;
+        }
+        static void Monitor(Utf8JsonWriter j)
+        {
+            j.WriteNumber("cpu", cpuUso());
+            var m = new MEMSTAT { len = (uint)Marshal.SizeOf<MEMSTAT>() };
+            if (GlobalMemoryStatusEx(ref m)) { j.WriteNumber("ramUso", m.load); j.WriteNumber("ramTotalGB", Math.Round(m.total / 1073741824.0, 1)); j.WriteNumber("ramLivreGB", Math.Round(m.avail / 1073741824.0, 1)); }
+            try { var d = new DriveInfo(Path.GetPathRoot(Environment.SystemDirectory)); j.WriteNumber("discoLivreGB", Math.Round(d.AvailableFreeSpace / 1073741824.0, 0)); j.WriteNumber("discoTotalGB", Math.Round(d.TotalSize / 1073741824.0, 0)); } catch { }
+            j.WriteNumber("ligadoMin", Environment.TickCount64 / 60000);
+            var t = Temperatura(); if (t.HasValue) j.WriteNumber("temp", t.Value); else j.WriteNull("temp");
+            var g = Gpu(); if (g.HasValue) j.WriteNumber("gpu", g.Value); else j.WriteNull("gpu");
+            j.WriteStartArray("top");
+            try
+            {
+                foreach (var x in Process.GetProcesses().GroupBy(p => p.ProcessName).Select(gr => new { n = gr.Key, mb = gr.Sum(p => { try { return p.WorkingSet64; } catch { return 0L; } }) / 1048576 }).OrderByDescending(x => x.mb).Take(6))
+                { j.WriteStartObject(); j.WriteString("n", x.n); j.WriteNumber("mb", x.mb); j.WriteEndObject(); }
+            }
+            catch { }
+            j.WriteEndArray();
+        }
+
+        // ---------- ⏯️ MÍDIA: volume, play/pause, próxima (teclas de mídia do Windows: funciona com Spotify, YouTube, etc.) ----------
+        [DllImport("user32.dll")] static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        static void Tecla(params byte[] vks) { foreach (var v in vks) keybd_event(v, 0, 0, UIntPtr.Zero); foreach (var v in vks.Reverse()) keybd_event(v, 0, 2, UIntPtr.Zero); }
+        static (bool, string) Midia(string a)
+        {
+            switch (a)
+            {
+                case "play": Tecla(0xB3); return (true, "⏯️");
+                case "proxima": Tecla(0xB0); return (true, "⏭️");
+                case "anterior": Tecla(0xB1); return (true, "⏮️");
+                case "mais": for (int i = 0; i < 5; i++) Tecla(0xAF); return (true, "🔊 +10%");
+                case "menos": for (int i = 0; i < 5; i++) Tecla(0xAE); return (true, "🔉 -10%");
+                case "mudo": Tecla(0xAD); return (true, "🔇");
+            }
+            if (int.TryParse(a, out var pct) && pct >= 0 && pct <= 100) { for (int i = 0; i < 50; i++) Tecla(0xAE); for (int i = 0; i < pct / 2; i++) Tecla(0xAF); return (true, "🔊 " + pct + "%"); }
+            return (false, "comando de mídia inválido");
+        }
+
+        // ---------- 🎬 CLIPE: atalho de "gravar os últimos 30 s" (Xbox Game Bar / NVIDIA / AMD) ----------
+        static (bool, string) Clipe(string qual)
+        {
+            if (qual == "nvidia") { Tecla(0x12, 0x79); return (true, "NVIDIA (Alt+F10)"); }
+            if (qual == "amd") { Tecla(0x11, 0x10, 0x53); return (true, "AMD (Ctrl+Shift+S)"); }
+            Tecla(0x5B, 0x12, 0x47); return (true, "Xbox Game Bar (Win+Alt+G)");
+        }
+
+        // ---------- 📺 TELA: print da tela principal em JPEG (pequeno, pra ir pelo correio) ----------
+        static string Tela(int largura, int qual)
+        {
+            var arq = Path.Combine(Path.GetTempPath(), "dark_tela.jpg"); try { File.Delete(arq); } catch { }
+            PS("Add-Type -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();' -Name U -Namespace W; [W.U]::SetProcessDPIAware()|Out-Null;" +
+               "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds;" +
+               "$bmp=New-Object System.Drawing.Bitmap $b.Width,$b.Height; $g=[System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($b.Left,$b.Top,0,0,$bmp.Size);" +
+               "$w=[int]" + largura + "; $h=[int]($b.Height*$w/$b.Width); $s=New-Object System.Drawing.Bitmap $bmp,$w,$h;" +
+               "$e=[System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders()|Where-Object{$_.MimeType -eq 'image/jpeg'}; $p=New-Object System.Drawing.Imaging.EncoderParameters 1;" +
+               "$p.Param[0]=New-Object System.Drawing.Imaging.EncoderParameter ([System.Drawing.Imaging.Encoder]::Quality),([long]" + qual + "); $s.Save('" + arq.Replace("'", "''") + "',$e,$p)", 10000);
+            if (!File.Exists(arq)) return null;
+            var b = File.ReadAllBytes(arq); try { File.Delete(arq); } catch { }
+            return Convert.ToBase64String(b);
+        }
+
+        // ---------- 📁 ARQUIVOS: listar pastas do usuário, mandar pro celular (em pedaços) e receber do celular ----------
+        const int PEDACO = 700000;
+        static readonly string Home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        static string PastaRecebidos => Path.Combine(Home, "Downloads", "Dark");
+        static string Atalho(string k) => k switch
+        {
+            "downloads" => Path.Combine(Home, "Downloads"), "desktop" => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
+            "documentos" => Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "imagens" => Environment.GetFolderPath(Environment.SpecialFolder.MyPictures),
+            "videos" => Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "recebidos" => PastaRecebidos, _ => null,
+        };
+        // só deixa mexer dentro da pasta do usuário (não mexe no Windows nem em outros usuários)
+        static string Seguro(string p)
+        {
+            var full = Path.GetFullPath(Atalho(p) ?? p);
+            if (!full.StartsWith(Path.GetFullPath(Home), StringComparison.OrdinalIgnoreCase)) throw new Exception("só dá pra mexer nas tuas pastas (Downloads, Área de trabalho, Documentos...)");
+            var n = full.ToLowerInvariant(); if (n.Contains("\\appdata\\") || n.Contains("darkpc")) throw new Exception("pasta protegida");
+            return full;
+        }
+        static void Listar(string p, Utf8JsonWriter j)
+        {
+            if (p == "recebidos") Directory.CreateDirectory(PastaRecebidos);
+            var d = new DirectoryInfo(Seguro(p)); if (!d.Exists) throw new Exception("pasta não existe");
+            j.WriteString("pasta", d.FullName); j.WriteString("pai", d.Parent != null && d.Parent.FullName.StartsWith(Home, StringComparison.OrdinalIgnoreCase) ? d.Parent.FullName : "");
+            j.WriteStartArray("itens");
+            foreach (var x in d.EnumerateDirectories().Where(x => (x.Attributes & FileAttributes.Hidden) == 0).OrderBy(x => x.Name).Take(80)) { j.WriteStartObject(); j.WriteString("n", x.Name); j.WriteBoolean("dir", true); j.WriteEndObject(); }
+            foreach (var x in d.EnumerateFiles().Where(x => (x.Attributes & FileAttributes.Hidden) == 0).OrderByDescending(x => x.LastWriteTimeUtc).Take(150)) { j.WriteStartObject(); j.WriteString("n", x.Name); j.WriteNumber("kb", x.Length / 1024); j.WriteNumber("t", new DateTimeOffset(x.LastWriteTimeUtc).ToUnixTimeMilliseconds()); j.WriteEndObject(); }
+            j.WriteEndArray();
+        }
+        static void Pedaco(string arg, Utf8JsonWriter j)
+        {
+            var a = JsonDocument.Parse(arg).RootElement; var f = new FileInfo(Seguro(a.GetProperty("p").GetString())); int i = a.GetProperty("i").GetInt32();
+            if (!f.Exists) throw new Exception("arquivo não existe"); if (f.Length > 50L * 1024 * 1024) throw new Exception("arquivo grande demais (máx 50 MB)");
+            int total = (int)Math.Max(1, (f.Length + PEDACO - 1) / PEDACO);
+            using var fs = f.OpenRead(); fs.Seek((long)i * PEDACO, SeekOrigin.Begin); var buf = new byte[Math.Min(PEDACO, Math.Max(0, f.Length - (long)i * PEDACO))]; int lidos = 0; while (lidos < buf.Length) { int n = fs.Read(buf, lidos, buf.Length - lidos); if (n <= 0) break; lidos += n; }
+            j.WriteString("nome", f.Name); j.WriteNumber("i", i); j.WriteNumber("total", total); j.WriteNumber("tamanho", f.Length); j.WriteString("b64", Convert.ToBase64String(buf, 0, lidos));
+        }
+        static void Gravar(JsonElement d, Utf8JsonWriter j)
+        {
+            var nome = Path.GetFileName(d.GetProperty("nome").GetString() ?? "arquivo"); if (string.IsNullOrWhiteSpace(nome)) nome = "arquivo";
+            int i = d.GetProperty("i").GetInt32(), total = d.GetProperty("total").GetInt32(); var b = Convert.FromBase64String(d.GetProperty("b64").GetString());
+            Directory.CreateDirectory(PastaRecebidos); var alvo = Path.Combine(PastaRecebidos, nome);
+            using (var fs = new FileStream(alvo, i == 0 ? FileMode.Create : FileMode.Append)) fs.Write(b, 0, b.Length);
+            j.WriteString("caminho", alvo); j.WriteBoolean("fim", i >= total - 1);
+            if (i >= total - 1) Log("recebi do celular: " + alvo);
+        }
+
+        // ---------- 🔒 SEGURANÇA: avisa quando o PC liga e quando alguém destrava ----------
+        static async Task Vigia()
+        {
+            bool travadoAntes = Process.GetProcessesByName("LogonUI").Length > 0;
+            try { await Publish(Json(j => { j.WriteBoolean("hb", true); j.WriteString("evento", "ligou"); j.WriteString("nome", Environment.MachineName); j.WriteString("mac", Mac()); j.WriteBoolean("travado", travado); })); } catch { }
+            while (true)
+            {
+                await Task.Delay(3000);
+                bool agora;
+                try { agora = Process.GetProcessesByName("LogonUI").Length > 0; } catch { continue; }
+                if (travadoAntes && !agora) { try { await Publish(Json(j => { j.WriteBoolean("hb", true); j.WriteString("evento", "destravou"); j.WriteString("nome", Environment.MachineName); j.WriteBoolean("travado", travado); })); } catch { } }
+                travadoAntes = agora;
+            }
+        }
+
         // ---------- ordens ----------
-        static (bool ok, string erro, Action depois) Run(string op, string arg, Utf8JsonWriter dados)
+        static (bool ok, string erro, Action depois) Run(string op, string arg, Utf8JsonWriter dados, JsonElement extra)
         {
             switch (op)
             {
+                case "monitor": Monitor(dados); return (true, null, null);
+                case "midia": { var r = Midia(arg); dados.WriteString("feito", r.Item2); return (r.Item1, r.Item1 ? null : r.Item2, null); }
+                case "clipe": { var r = Clipe(arg); dados.WriteString("feito", r.Item2); return (true, null, null); }
+                case "tela": { int w = int.TryParse(arg, out var x) && x >= 320 && x <= 1600 ? x : 960; var b = Tela(w, 55); if (b != null && b.Length > 1000000) b = Tela(640, 40); if (b == null) return (false, "não consegui tirar o print (o PC tá bloqueado?)", null); dados.WriteString("jpg", b); return (true, null, null); }
+                case "listar": Listar(string.IsNullOrEmpty(arg) ? "downloads" : arg, dados); return (true, null, null);
+                case "pedaco": Pedaco(arg, dados); return (true, null, null);
+                case "gravar": if (extra.ValueKind != JsonValueKind.Object) return (false, "sem dados", null); Gravar(extra, dados); return (true, null, null);
                 case "abrir": { var r = Abrir(arg); if (r.Item1) dados.WriteString("app", r.Item2); return (r.Item1, r.Item1 ? null : r.Item2, null); }
                 case "fechar": { var r = Fechar(arg); if (r.Item1) dados.WriteString("app", r.Item2); return (r.Item1, r.Item1 ? null : r.Item2, null); }
                 case "apps": { dados.WriteStartArray("apps"); foreach (var a in Apps().Take(400)) dados.WriteStringValue(a.nome); dados.WriteEndArray(); return (true, null, null); }
@@ -280,23 +444,25 @@ namespace DarkPC
             }
         }
 
-        static async Task Handle(string topicMsg)
+        static Task Handle(string topicMsg) { byte[] b; try { b = Unb64u(topicMsg); } catch { return Task.CompletedTask; } return HandleBytes(b); }
+        static async Task HandleBytes(byte[] sealedBytes)
         {
             JsonElement m;
-            try { m = JsonDocument.Parse(Open(Unb64u(topicMsg), Cmd)).RootElement; } catch { return; } // não é pra mim
+            try { m = JsonDocument.Parse(Open(sealedBytes, Cmd)).RootElement; } catch { return; } // não é pra mim
             var id = m.GetProperty("id").GetString(); var op = m.GetProperty("op").GetString(); var ts = m.GetProperty("ts").GetInt64();
             var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             if (Math.Abs(now - ts) > 5 * 60000 || Seen.ContainsKey(id)) return; // velho ou repetido
             Seen[id] = now; foreach (var k in Seen.Where(x => now - x.Value > 600000).Select(x => x.Key).ToList()) Seen.Remove(k);
             var arg = m.TryGetProperty("arg", out var ae) ? ae.GetString() : "";
+            var extra = m.TryGetProperty("dados", out var de) ? de : default;
             (bool ok, string erro, Action depois) r = (false, "erro", null);
             var json = Json(j => {
                 j.WriteString("id", id);
-                try { r = Run(op, arg, j); } catch (Exception e) { r = (false, e.Message, null); }
+                try { r = Run(op, arg, j, extra); } catch (Exception e) { r = (false, e.Message, null); }
                 j.WriteBoolean("ok", r.ok); if (r.erro != null) j.WriteString("error", r.erro);
                 j.WriteBoolean("travado", travado);
             });
-            Log("ordem: " + op + " " + arg + (r.ok ? " ok" : " erro " + r.erro));
+            if (op != "monitor" && op != "tela" && op != "pedaco") Log("ordem: " + op + " " + (arg.Length > 80 ? arg.Substring(0, 80) : arg) + (r.ok ? " ok" : " erro " + r.erro));
             await Publish(json).ContinueWith(_ => { });
             try { r.depois?.Invoke(); } catch (Exception e) { Log("falhou: " + e.Message); }
         }
@@ -331,7 +497,9 @@ namespace DarkPC
                             var ev = JsonDocument.Parse(line).RootElement;
                             if (ev.GetProperty("event").GetString() != "message") continue;
                             since = ev.GetProperty("id").GetString();
-                            await Handle(ev.GetProperty("message").GetString());
+                            if (ev.TryGetProperty("attachment", out var att) && att.TryGetProperty("url", out var au))
+                            { var bytes = await Http.GetByteArrayAsync(au.GetString()); _ = HandleBytes(bytes); } // ordem grande (arquivo do celular)
+                            else _ = Handle(ev.GetProperty("message").GetString());
                         }
                         catch (Exception e) { Log("msg: " + e.Message); }
                     }
@@ -370,10 +538,32 @@ namespace DarkPC
             return 0;
         }
 
+        // ---------- teste do GitHub: roda as funções novas de verdade no Windows ----------
+        static int TesteFuncoes(string saida)
+        {
+            var sb = new StringBuilder(); int falhas = 0;
+            void T(string nome, Func<string> f) { try { var r = f(); sb.AppendLine("OK " + nome + " " + (r.Length > 300 ? r.Substring(0, 300) + "..." : r)); } catch (Exception e) { falhas++; sb.AppendLine("FALHOU " + nome + " " + e.Message); } }
+            T("monitor", () => { var j = Json(w => Monitor(w)); var d = JsonDocument.Parse(j).RootElement; if (d.GetProperty("cpu").GetDouble() < 0 || d.GetProperty("ramTotalGB").GetDouble() <= 0 || d.GetProperty("top").GetArrayLength() == 0) throw new Exception(j); return j; });
+            T("listar", () => { var j = Json(w => Listar("recebidos", w)); if (!JsonDocument.Parse(j).RootElement.TryGetProperty("itens", out _)) throw new Exception(j); return j; });
+            T("seguro", () => { try { Seguro("C:\\Windows\\System32"); } catch { return "bloqueou System32"; } throw new Exception("deixou mexer no System32"); });
+            T("gravar+pedaco", () => {
+                var orig = new byte[1500000]; new Random(7).NextBytes(orig); int total = (orig.Length + PEDACO - 1) / PEDACO;
+                for (int i = 0; i < total; i++) { var parte = orig.Skip(i * PEDACO).Take(PEDACO).ToArray(); var ex = JsonDocument.Parse("{\"nome\":\"..\\\\..\\\\teste_dark.bin\",\"i\":" + i + ",\"total\":" + total + ",\"b64\":\"" + Convert.ToBase64String(parte) + "\"}").RootElement; Json(w => Gravar(ex, w)); }
+                var arq = Path.Combine(PastaRecebidos, "teste_dark.bin"); if (!File.Exists(arq)) throw new Exception("não gravou na pasta Dark (nome com ..\\ tem que ficar preso lá)");
+                var volta = new List<byte>(); for (int i = 0; i < total; i++) { var j = JsonDocument.Parse(Json(w => Pedaco("{\"p\":\"" + JsonEncodedText.Encode(arq) + "\",\"i\":" + i + "}", w))).RootElement; volta.AddRange(Convert.FromBase64String(j.GetProperty("b64").GetString())); }
+                File.Delete(arq); if (!volta.SequenceEqual(orig)) throw new Exception("arquivo voltou diferente"); return total + " pedaços, igual";
+            });
+            T("midia", () => Midia("50").Item2);
+            T("tela", () => { var b = Tela(640, 40); return b == null ? "sem print (runner sem tela)" : (b.Length / 1024) + " KB"; });
+            File.WriteAllText(saida, sb.ToString());
+            return falhas;
+        }
+
         [STAThread]
         static int Main(string[] args)
         {
             if (args.Length >= 4 && args[0] == "--selftest") return SelfTest(args);
+            if (args.Length >= 2 && args[0] == "--testefuncoes") return TesteFuncoes(args[1]);
             Directory.CreateDirectory(Dir);
             var clip = Clipboard().Trim();
             bool novo = clip.StartsWith("darkpc1.") && LoadCode(clip);
@@ -389,7 +579,7 @@ namespace DarkPC
             if (!criado) { if (novo) Msg("DarkPC atualizado com o código novo. Reinicie o PC (ou feche o DarkPC no Gerenciador de Tarefas e abra de novo)."); return 0; }
             if (novo) Msg("✅ DarkPC instalado!\n\nAgora o Dark consegue desligar, reiniciar, suspender e bloquear este PC.\nEle fica rodando escondido e liga junto com o Windows.\n\nTesta no Discord: \"dark o pc tá ligado?\"");
             Log("ligado: " + Environment.MachineName + " " + Mac());
-            Task.WaitAll(Heartbeat(), Listen());
+            Task.WaitAll(Heartbeat(), Listen(), Vigia());
             return 0;
         }
     }

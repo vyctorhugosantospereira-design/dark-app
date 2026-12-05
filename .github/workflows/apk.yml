@@ -29,6 +29,12 @@ jobs:
           $p = Start-Process -FilePath pcout/DarkPC.exe -ArgumentList "--selftest", "vt/codigo.txt", "vt/ordem.txt", "vt/saida.txt" -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "selftest saiu com $($p.ExitCode)" }
           node pc-agent/test/vetor.js conferir vt
+      - name: Testar monitor, arquivos, mídia e tela do DarkPC no Windows
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath pcout/DarkPC.exe -ArgumentList "--testefuncoes", "vt/funcoes.txt" -Wait -PassThru
+          Get-Content vt/funcoes.txt
+          if ($p.ExitCode -ne 0) { throw "testes do DarkPC: $($p.ExitCode) falha(s)" }
       - uses: actions/upload-artifact@v4
         with:
           name: DarkPC
