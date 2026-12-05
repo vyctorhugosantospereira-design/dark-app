@@ -10,6 +10,7 @@ const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(
 const Ponte = {
   key: null, relay: null, T: null, es: null, pending: new Map(), lastRx: 0,
   async setup(code) {
+    if (this.key && this.codigo === String(code).trim().replace(/\s+/g, "")) return; // já conectado com esse código
     const m = /^dark1\.([A-Za-z0-9_-]{40,})\.([A-Za-z0-9_-]+)$/.exec(String(code).trim().replace(/\s+/g, ""));
     if (!m) throw new Error("código inválido");
     const raw = unb64u(m[1]); if (raw.length !== 32) throw new Error("código inválido");
@@ -18,6 +19,7 @@ const Ponte = {
     this.key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["encrypt", "decrypt"]);
     const h = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", concat(enc.encode("dark-app-v1:"), raw)))).map(x => x.toString(16).padStart(2, "0")).join("");
     this.T = { cmd: `dark_${h.slice(0, 22)}_c`, res: `dark_${h.slice(22, 44)}_r` };
+    this.codigo = String(code).trim().replace(/\s+/g, "");
     this.listen();
   },
   async seal(obj, aad) {
@@ -30,15 +32,26 @@ const Ponte = {
     const pt = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes.subarray(0, 12), additionalData: enc.encode(aad) }, this.key, bytes.subarray(12));
     return JSON.parse(dec.decode(pt));
   },
+  // escuta as respostas. Se cair, reconecta com ESPERA crescente (5s → 60s): reconectar rápido demais
+  // gasta o limite do correio grátis e trava tudo em "muitos pedidos".
   listen() {
     try { this.es?.close(); } catch (_) {}
-    const es = new EventSource(`${this.relay}/${this.T.res}/sse?since=${Math.floor(Date.now() / 1000) - 30}`);
+    clearTimeout(this.esTimer);
+    const since = this.lastId || String(Math.floor(Date.now() / 1000) - 30);
+    const es = new EventSource(`${this.relay}/${this.T.res}/sse?since=${since}`);
     this.es = es;
-    es.onopen = () => setConn(true);
-    es.onerror = () => setConn(false);
+    es.onopen = () => { setConn(true); this.esBack = 0; };
+    es.onerror = () => {
+      setConn(false);
+      if (this.es !== es) return;
+      try { es.close(); } catch (_) {}
+      this.esBack = Math.min(60000, (this.esBack || 2500) * 2);
+      this.esTimer = setTimeout(() => { if (this.es === es) this.listen(); }, this.esBack);
+    };
     es.onmessage = async ev => {
-      this.lastRx = Date.now(); setConn(true);
+      this.lastRx = Date.now(); setConn(true); this.esBack = 0;
       let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+      if (m.id && m.event === "message") this.lastId = m.id;
       if (m.event && m.event !== "message") return;
       let res;
       try {
@@ -51,19 +64,37 @@ const Ponte = {
       res.ok ? p.ok(res.data) : p.no(new Error(res.error || "erro"));
     };
   },
+  // 🪣 fila: até 40 pedidos seguidos, depois 1 a cada 2 s (o ntfy grátis aceita ~60 de vez e 1 a cada 5 s; se passar, espera e tenta de novo)
+  fichas: 40, fichasEm: 0,
+  async vez() {
+    for (;;) {
+      const agora = Date.now(); if (!this.fichasEm) this.fichasEm = agora;
+      this.fichas = Math.min(40, this.fichas + (agora - this.fichasEm) / 2000); this.fichasEm = agora;
+      if (this.fichas >= 1) { this.fichas -= 1; return; }
+      await new Promise(ok => setTimeout(ok, (1 - this.fichas) * 2000 + 50));
+    }
+  },
   async send(op, args = {}, { timeout = 60000 } = {}) {
     if (!this.key) throw new Error("não conectado");
     const id = b64u(crypto.getRandomValues(new Uint8Array(9)));
     const sealed = await this.seal({ id, op, args, ts: Date.now(), v: 1 }, this.T.cmd);
     const body = b64u(sealed);
-    const wait = new Promise((ok, no) => { const timer = setTimeout(() => { this.pending.delete(id); no(new Error("o Dark não respondeu (tá ligado?)")); }, timeout); this.pending.set(id, { ok, no, timer }); });
+    const wait = new Promise((ok, no) => { const timer = setTimeout(() => { this.pending.delete(id); no(new Error("o Dark não respondeu (tá ligado?)")); }, timeout + 90000); this.pending.set(id, { ok, no, timer }); });
     wait.catch(() => {});
     let r;
-    try {
-      r = body.length <= 3500
-        ? await fetch(`${this.relay}/${this.T.cmd}`, { method: "POST", body })
-        : await fetch(`${this.relay}/${this.T.cmd}`, { method: "PUT", body: sealed, headers: { Filename: "c.bin", "X-Message": "att" } });
-    } catch (e) { r = { ok: false, status: 0 }; }
+    for (let tent = 0; tent < 5; tent++) {
+      await this.vez(); // não estoura o limite do correio (fila de pedidos)
+      try {
+        r = body.length <= 3500
+          ? await fetch(`${this.relay}/${this.T.cmd}`, { method: "POST", body })
+          : await fetch(`${this.relay}/${this.T.cmd}`, { method: "PUT", body: sealed, headers: { Filename: "c.bin", "X-Message": "att" } });
+      } catch (e) { r = { ok: false, status: 0 }; }
+      if (r.status !== 429) break;
+      // correio cheio: espera e tenta de novo sozinho (em vez de dar erro na hora)
+      this.fichas = 0; if (tent === 0 && typeof toast === "function") toast("⏳ o correio tá cheio, tentando de novo…", 4000);
+      await new Promise(ok => setTimeout(ok, [6000, 10000, 15000, 20000, 25000][tent]));
+    }
+    { const p = this.pending.get(id); if (p && r.ok) { clearTimeout(p.timer); p.timer = setTimeout(() => { this.pending.delete(id); p.no(new Error("o Dark não respondeu (tá ligado?)")); }, timeout); } } // conta o tempo depois que o pedido saiu
     if (!r.ok) {
       const p = this.pending.get(id); if (p) { clearTimeout(p.timer); this.pending.delete(id); }
       throw new Error(r.status === 429 ? "muitos pedidos, espera uns segundos" : r.status ? `falha no envio (${r.status})` : "sem internet");
