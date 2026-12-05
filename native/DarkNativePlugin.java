@@ -101,6 +101,46 @@ public class DarkNativePlugin extends Plugin {
         } catch (Exception e) { call.reject(e.getMessage()); }
     }
 
+    // ---------- 🔔 notificações com o app fechado ----------
+    @PluginMethod
+    public void pushIniciar(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 33 && getPermissionState("notificacoes") != PermissionState.GRANTED) { requestPermissionForAlias("notificacoes", call, "permPush"); return; }
+        iniciarPush(call);
+    }
+    @PermissionCallback
+    private void permPush(PluginCall call) { iniciarPush(call); }
+    private void iniciarPush(PluginCall call) {
+        try {
+            Context c = getContext();
+            c.getSharedPreferences("dark", Context.MODE_PRIVATE).edit().putBoolean("push_ligado", true).apply();
+            c.stopService(new Intent(c, DarkPushService.class));
+            Intent i = new Intent(c, DarkPushService.class);
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+            call.resolve();
+        } catch (Exception e) { call.reject("não consegui ligar as notificações: " + e.getMessage()); }
+    }
+    @PluginMethod
+    public void pushParar(PluginCall call) {
+        getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).edit().putBoolean("push_ligado", false).apply();
+        getContext().stopService(new Intent(getContext(), DarkPushService.class));
+        call.resolve();
+    }
+    @PluginMethod
+    public void pushStatus(PluginCall call) {
+        JSObject o = new JSObject();
+        o.put("ligado", DarkPushService.running); o.put("conectado", DarkPushService.conectado);
+        o.put("salvo", getContext().getSharedPreferences("dark", Context.MODE_PRIVATE).getBoolean("push_ligado", false));
+        call.resolve(o);
+    }
+    // o que a pessoa tocou na notificação (daily, coins, falar...) — o app lê e abre a tela certa
+    @PluginMethod
+    public void pendente(PluginCall call) {
+        SharedPreferences p = getContext().getSharedPreferences("dark", Context.MODE_PRIVATE);
+        String a = p.getString("acao_pendente", "");
+        p.edit().remove("acao_pendente").apply();
+        JSObject o = new JSObject(); o.put("acao", a); call.resolve(o);
+    }
+
     // ---------- sempre escutando ----------
     @PluginMethod
     public void escutaIniciar(PluginCall call) {

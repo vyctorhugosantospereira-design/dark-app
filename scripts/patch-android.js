@@ -39,11 +39,22 @@ if (!x.includes("DarkBaseService")) x = x.replace("</application>", `        <se
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
     </application>`);
-// 📲 widget da tela inicial (DarkCoins + quem tá na call + 🎮 jogar o último)
+// 📲 widgets da tela inicial: grande (DarkCoins + call + 🎮), 💰 saldo e 🎵 música
 if (!x.includes("DarkWidget")) x = x.replace("</application>", `        <receiver android:name=".DarkWidget" android:exported="false" android:label="Dark">
             <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
             <meta-data android:name="android.appwidget.provider" android:resource="@xml/dark_widget_info" />
         </receiver>
+        <receiver android:name=".DarkWidgetSaldo" android:exported="false" android:label="Dark • saldo">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dark_widget_saldo_info" />
+        </receiver>
+        <receiver android:name=".DarkWidgetMusica" android:exported="false" android:label="Dark • música">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dark_widget_musica_info" />
+        </receiver>
+        <service android:name=".DarkPushService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Notificações do app do Dark: recebe avisos criptografados (call, menções, lives) enquanto o app está fechado" />
+        </service>
     </application>`);
 fs.writeFileSync(mf, x);
 {
@@ -90,9 +101,40 @@ fs.writeFileSync(mf, x);
         android:text="" android:textColor="#8B7FB8" android:textSize="11sp" android:maxLines="2" android:ellipsize="end" />
 </LinearLayout>
 `);
+  const info = (lay, w, h, cw, ch, desc) => `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="${w}dp" android:minHeight="${h}dp" android:targetCellWidth="${cw}" android:targetCellHeight="${ch}" android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000" android:initialLayout="@layout/${lay}" android:previewLayout="@layout/${lay}"
+    android:description="@string/${desc}" android:widgetCategory="home_screen" />
+`;
+  fs.writeFileSync(path.join(R, "xml", "dark_widget_saldo_info.xml"), info("dark_widget_saldo", 110, 50, 2, 1, "dark_widget_saldo_desc"));
+  fs.writeFileSync(path.join(R, "xml", "dark_widget_musica_info.xml"), info("dark_widget_musica", 250, 50, 4, 1, "dark_widget_musica_desc"));
+  const btn = (id, t) => `<TextView android:id="@+id/${id}" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="${t}" android:textColor="#FFFFFF" android:textSize="18sp" android:layout_marginLeft="6dp" android:paddingLeft="12dp" android:paddingRight="12dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:background="@drawable/dark_widget_btn" />`;
+  fs.writeFileSync(path.join(R, "layout", "dark_widget_saldo.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/dws_raiz"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical"
+    android:background="@drawable/dark_widget_bg" android:paddingLeft="12dp" android:paddingRight="8dp">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:id="@+id/dws_coins" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="💰 —" android:textColor="#FFFFFF" android:textSize="18sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/dws_nivel" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="DarkCoins" android:textColor="#C4B5FD" android:textSize="11sp" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    ${btn("dws_atualizar", "🔄")}
+</LinearLayout>
+`);
+  fs.writeFileSync(path.join(R, "layout", "dark_widget_musica.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="horizontal" android:gravity="center_vertical"
+    android:background="@drawable/dark_widget_bg" android:paddingLeft="12dp" android:paddingRight="8dp">
+    <LinearLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content" android:orientation="vertical">
+        <TextView android:id="@+id/dwm_titulo" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="🎵 nada tocando" android:textColor="#FFFFFF" android:textSize="14sp" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/dwm_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textColor="#8B7FB8" android:textSize="10sp" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    ${btn("dwm_ant", "⏮")}${btn("dwm_play", "▶")}${btn("dwm_prox", "⏭")}
+</LinearLayout>
+`);
   const sx = path.join(R, "values", "strings.xml");
   let st = fs.readFileSync(sx, "utf8");
-  if (!st.includes("dark_widget_desc")) st = st.replace("</resources>", `    <string name="dark_widget_desc">DarkCoins, quem tá na call e jogar no PC</string>\n</resources>`);
+  if (!st.includes("dark_widget_desc")) st = st.replace("</resources>", `    <string name="dark_widget_desc">DarkCoins, quem tá na call e jogar no PC</string>\n    <string name="dark_widget_saldo_desc">Teu saldo de DarkCoins</string>\n    <string name="dark_widget_musica_desc">Controle da música do Dark</string>\n</resources>`);
   fs.writeFileSync(sx, st);
 }
 // código nativo do Dark (plugin + serviço de escuta)
@@ -109,6 +151,18 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(DarkNativePlugin.class);
         super.onCreate(savedInstanceState);
+        guardaAcao(getIntent());
+    }
+    @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        guardaAcao(intent);
+    }
+    // tocou numa notificação do Dark (daily, coins, falar...): o app lê com DarkNative.pendente()
+    private void guardaAcao(android.content.Intent i) {
+        if (i == null) return;
+        String a = i.getStringExtra("dark_acao");
+        if (a != null && !a.isEmpty()) getSharedPreferences("dark", MODE_PRIVATE).edit().putString("acao_pendente", a).apply();
     }
 }
 `);

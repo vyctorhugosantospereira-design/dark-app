@@ -40,6 +40,7 @@ import javax.crypto.spec.SecretKeySpec;
 public class DarkWidget extends AppWidgetProvider {
     static final String ATUALIZAR = "com.darkweaver.app.WIDGET_ATUALIZAR";
     static final String JOGAR = "com.darkweaver.app.WIDGET_JOGAR";
+    static final String MUSICA = "com.darkweaver.app.WIDGET_MUSICA";
     static final String PREFS = "dark_w";
 
     @Override
@@ -59,6 +60,7 @@ public class DarkWidget extends AppWidgetProvider {
         String a = i.getAction();
         if (ATUALIZAR.equals(a)) { status(ctx, "atualizando…"); buscar(ctx, "widget", goAsync()); return; }
         if (JOGAR.equals(a)) { status(ctx, "🎮 mandando…"); buscar(ctx, "jogar", goAsync()); return; }
+        if (MUSICA.equals(a)) { buscar(ctx, "musica:" + i.getStringExtra("cmd"), goAsync()); return; }
         super.onReceive(ctx, i);
     }
 
@@ -70,8 +72,18 @@ public class DarkWidget extends AppWidgetProvider {
     }
 
     static boolean temWidget(Context ctx) {
-        int[] ids = AppWidgetManager.getInstance(ctx).getAppWidgetIds(new ComponentName(ctx, DarkWidget.class));
-        return ids != null && ids.length > 0;
+        AppWidgetManager m = AppWidgetManager.getInstance(ctx);
+        for (Class<?> c : new Class<?>[] { DarkWidget.class, DarkWidgetSaldo.class, DarkWidgetMusica.class }) {
+            int[] ids = m.getAppWidgetIds(new ComponentName(ctx, c));
+            if (ids != null && ids.length > 0) return true;
+        }
+        return false;
+    }
+
+    static PendingIntent piMusica(Context ctx, String cmd, int req) {
+        Intent i = new Intent(ctx, DarkWidget.class); i.setAction(MUSICA); i.putExtra("cmd", cmd);
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);
+        return PendingIntent.getBroadcast(ctx, req, i, fl);
     }
 
     static PendingIntent pi(Context ctx, String acao, int req) {
@@ -96,12 +108,19 @@ public class DarkWidget extends AppWidgetProvider {
                 SharedPreferences p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
                 String key = p.getString("key", ""), cmd = p.getString("cmd", ""), res = p.getString("res", ""), relay = p.getString("relay", "https://ntfy.sh");
                 if (key.isEmpty() || cmd.isEmpty()) { status(ctx, "abre o app do Dark uma vez pra conectar"); return; }
-                JSONObject args = new JSONObject();
+                JSONObject args = new JSONObject(); String opReal = op;
                 if ("jogar".equals(op)) args.put("jogo", "");
-                JSONObject r = pedir(relay.replaceAll("/+$", ""), unb64u(key), cmd, res, op, args, 25000);
+                if (op.startsWith("musica:")) { opReal = "musicaCtl"; args.put("acao", op.substring(7)); }
+                JSONObject r = pedir(relay.replaceAll("/+$", ""), unb64u(key), cmd, res, opReal, args, 25000);
                 if (!r.optBoolean("ok")) { status(ctx, "❌ " + r.optString("error", "erro")); return; }
                 JSONObject d = r.optJSONObject("data");
-                if ("jogar".equals(op)) { status(ctx, d == null ? "🎮 ok" : d.optString("reply", "🎮 ok").replace("**", "")); buscarDepois(ctx); return; }
+                if ("jogar".equals(op)) { status(ctx, d == null ? "🎮 ok" : d.optString("reply", "🎮 ok").replace("**", "")); buscarDepois(ctx, 20000); return; }
+                if (op.startsWith("musica:")) {
+                    JSONObject info = d == null ? null : d.optJSONObject("info"); JSONObject cur = info == null ? null : info.optJSONObject("current");
+                    String dados = p.getString("dados", "{}"); JSONObject dd = new JSONObject(dados.isEmpty() ? "{}" : dados);
+                    if (info != null) { dd.put("tocando", info.optBoolean("playing")); dd.put("musica", cur == null ? JSONObject.NULL : (cur.optString("title") + (cur.optString("author").isEmpty() ? "" : " — " + cur.optString("author")))); p.edit().putString("dados", dd.toString()).apply(); }
+                    desenhar(ctx, null); return;
+                }
                 if (d != null) { p.edit().putString("dados", d.toString()).putLong("em", System.currentTimeMillis()).apply(); }
                 desenhar(ctx, null);
             } catch (Exception e) {
@@ -111,9 +130,9 @@ public class DarkWidget extends AppWidgetProvider {
     }
 
     // depois de "jogar", atualiza de novo em alguns segundos
-    static void buscarDepois(Context ctx) {
+    static void buscarDepois(Context ctx, long ms) {
         AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
-        if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + 20000, pi(ctx, ATUALIZAR, 8));
+        if (am != null) am.set(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + ms, pi(ctx, ATUALIZAR, 8));
     }
 
     static JSONObject pedir(String relay, byte[] key, String cmdTopic, String resTopic, String op, JSONObject args, int ms) throws Exception {
@@ -173,6 +192,25 @@ public class DarkWidget extends AppWidgetProvider {
             if (app != null) v.setOnClickPendingIntent(R.id.dw_raiz, PendingIntent.getActivity(ctx, 3, app, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0)));
             AppWidgetManager m = AppWidgetManager.getInstance(ctx);
             m.updateAppWidget(new ComponentName(ctx, DarkWidget.class), v);
+            PendingIntent abrir = app == null ? null : PendingIntent.getActivity(ctx, 4, app, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0));
+            // 💰 widget pequeno: só o saldo
+            RemoteViews s = new RemoteViews(ctx.getPackageName(), R.layout.dark_widget_saldo);
+            s.setTextViewText(R.id.dws_coins, t[0].replace(" DarkCoins", ""));
+            s.setTextViewText(R.id.dws_nivel, t[1].replaceAll("  •  \\d+/\\d+ XP", "").replace("  •  ", " • ").replace(" no servidor", ""));
+            if (abrir != null) s.setOnClickPendingIntent(R.id.dws_raiz, abrir);
+            s.setOnClickPendingIntent(R.id.dws_atualizar, pi(ctx, ATUALIZAR, 5));
+            m.updateAppWidget(new ComponentName(ctx, DarkWidgetSaldo.class), s);
+            // 🎵 widget de música
+            RemoteViews mu = new RemoteViews(ctx.getPackageName(), R.layout.dark_widget_musica);
+            boolean toc = false; try { toc = new JSONObject(js.isEmpty() ? "{}" : js).optBoolean("tocando"); } catch (Exception ignored) {}
+            mu.setTextViewText(R.id.dwm_titulo, t[3].isEmpty() ? "🎵 nada tocando" : t[3]);
+            mu.setTextViewText(R.id.dwm_play, toc ? "⏸" : "▶");
+            mu.setTextViewText(R.id.dwm_status, aviso != null ? aviso : "");
+            mu.setOnClickPendingIntent(R.id.dwm_play, piMusica(ctx, toc ? "pause" : "resume", 41));
+            mu.setOnClickPendingIntent(R.id.dwm_prox, piMusica(ctx, "skip", 42));
+            mu.setOnClickPendingIntent(R.id.dwm_ant, piMusica(ctx, "previous", 43));
+            if (abrir != null) mu.setOnClickPendingIntent(R.id.dwm_titulo, abrir);
+            m.updateAppWidget(new ComponentName(ctx, DarkWidgetMusica.class), mu);
         } catch (Exception ignored) {}
     }
 

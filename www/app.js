@@ -103,7 +103,12 @@ async function notificar(id, title, body, at = Date.now() + 1500) {
   if (!N.on()) return;
   try { await N.call("LocalNotifications", "schedule", { notifications: [{ id, title, body, schedule: { at: new Date(at).toISOString(), allowWhileIdle: true } }] }); } catch (_) {}
 }
-function onPush(p) { toast(`${p.title}: ${p.body}`, 6000); notificar(Math.floor(Math.random() * 1e9), p.title, p.body); falar(`${p.title}. ${p.body}`); if (tab === "painel") loadLembretes(); }
+function onPush(p) {
+  toast(`${p.title}: ${p.body}`, 6000);
+  if (!pushLigado) notificar(Math.floor(Math.random() * 1e9), p.title, p.body); // com o serviço ligado, ele é que mostra
+  if (!p.acao && !p.tag) falar(`${p.title}. ${p.body}`); // só lembrete é falado em voz alta
+  if (tab === "painel") loadLembretes(); if (tab === "coins" && p.acao === "daily") loadCoins();
+}
 
 // ================= UI =================
 const toast = (t, ms = 2600) => { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("show"), ms); };
@@ -120,7 +125,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
+  if (t === "painel") { loadStatus(); loadNotif(); } if (t === "coins") loadCoins(); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -343,6 +348,146 @@ $("#jogarSalvar").onclick = () => { const v = $("#jogarIn").value.trim(); if (!v
 $("#jogarUlt").onclick = () => { const d = jogosD; if (d && d.ultimo) jogar((d.favoritos.find(j => j.alvo === d.ultimo) || { nome: d.ultimo }).nome); };
 $("#jogarEdit").onclick = () => { jogarEditando = !jogarEditando; renderJogos(); };
 
+// ---------- 💰 DarkCoins ----------
+const fmtN = n => Number(n || 0).toLocaleString("pt-BR");
+let coinsD = null, lojaCat = "", lojaAberto = "", rkAba = "moedas", rkPag = 0, rkPags = 1, membrosCache = [];
+async function loadCoins() {
+  try { coinsD = await Ponte.send("coins", {}, { timeout: 25000 }); renderCoins(); } catch (e) { $("#cSaldo").textContent = "❌"; $("#cNivel").textContent = e.message; }
+  loadRank();
+}
+function renderCoins() {
+  const d = coinsD; if (!d) return;
+  $("#cSaldo").textContent = "💰 " + fmtN(d.saldo);
+  $("#cNivel").innerHTML = `⭐ Nível <b>${d.lvl}</b> • ${fmtN(d.xp)}/${fmtN(d.prox)} XP${d.pos ? ` • <b>#${d.pos}</b> no servidor` : ""}${d.streak ? ` • 🔥 ${d.streak} dia${d.streak > 1 ? "s" : ""}` : ""}`;
+  const at = d.ativos || {}, hora = t => new Date(t).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  $("#cAtivos").innerHTML = [at.turboXp ? `⚡ XP em dobro até ${hora(at.turboXp)}` : "", at.turboCoin ? `💸 moedas em dobro até ${hora(at.turboCoin)}` : "", at.imune ? `🛡️ imune até ${hora(at.imune)}` : ""].filter(Boolean).map(x => `<span class="chip">${x}</span>`).join("");
+  $("#cDaily").disabled = !d.dailyOk; $("#cDaily").textContent = d.dailyOk ? "🎁 Pegar daily" : "✅ daily de hoje já pego — volta amanhã";
+  $("#cGraf").innerHTML = grafico(d.serie || []);
+  const cats = [...new Set(d.itens.map(i => i.cat))]; if (!cats.includes(lojaCat)) lojaCat = "";
+  $("#cCats").innerHTML = ["", ...cats].map(c => `<button class="chip${c === lojaCat ? " sel" : ""}" data-cat="${esc(c)}">${c ? esc(c) : "tudo"}</button>`).join("");
+  $("#cCats").querySelectorAll("[data-cat]").forEach(b => b.onclick = () => { lojaCat = b.dataset.cat; renderCoins(); });
+  $("#cLoja").innerHTML = d.itens.filter(i => !lojaCat || i.cat === lojaCat).map(i => `<div class="it" data-it="${esc(i.id)}"><div class="top"><span style="font-size:22px">${esc(i.emoji)}</span><b>${esc(i.nome)}</b><span class="preco">${fmtN(i.preco)} 💰</span></div>${lojaAberto === i.id ? formItem(i, d) : ""}</div>`).join("") || `<div class="muted">nada aqui</div>`;
+  $("#cLoja").querySelectorAll("[data-it] .top").forEach(t => t.onclick = () => { const id = t.parentNode.dataset.it; lojaAberto = lojaAberto === id ? "" : id; renderCoins(); if (lojaAberto) carregaMembros(""); });
+  const f = $("#cLoja .form"); if (f) {
+    f.querySelectorAll("[data-emo]").forEach(b => b.onclick = () => { f.querySelectorAll("[data-emo]").forEach(x => x.classList.remove("sel")); b.classList.add("sel"); });
+    const al = f.querySelector(".fAlvo"); if (al) al.oninput = () => carregaMembros(al.value);
+    f.querySelector(".fBuy").onclick = () => comprarItem(d.itens.find(i => i.id === lojaAberto), f);
+  }
+  const ex = d.ganhos.map(g => `<div class="row"><span style="flex:1">${esc(g.m)}</span><b style="color:var(--ok)">+${fmtN(g.v)}</b></div>`).join("") + (d.gastos.length ? `<div class="muted" style="margin-top:8px">gastos</div>` + d.gastos.map(g => `<div class="row"><span style="flex:1">${esc(g.m)}</span><b style="color:var(--bad)">${fmtN(g.v)}</b></div>`).join("") : "");
+  $("#cExtrato").innerHTML = ex || "ainda sem moedas — fala no chat, fica na call e joga os jogos do Dark";
+}
+function formItem(i, d) {
+  const p = i.precisa || "";
+  return `<div class="form"><div class="desc">${esc(i.desc)}</div>` +
+    (/alvo/.test(p) ? `<input class="fAlvo" list="membrosDl" placeholder="quem? (digita o nome)" autocomplete="off">` : "") +
+    (/texto/.test(p) ? `<input class="fTexto" maxlength="${i.max || 100}" placeholder="${esc(i.rotulo || "texto")}${i.ex ? " — ex.: " + esc(i.ex) : ""}">` : "") +
+    (p === "cor" ? `<input class="fCor" type="color" value="#8b5cf6" style="height:44px;padding:4px">` : "") +
+    (p === "emoji" ? `<div>${(d.emojis || []).map(e => `<button class="chip" data-emo="${e}">${e}</button>`).join("")}</div>` : "") +
+    `<button class="btn p fBuy" ${d.saldo < i.preco ? "disabled" : ""}>${d.saldo < i.preco ? `faltam ${fmtN(i.preco - d.saldo)} 💰` : `Comprar por ${fmtN(i.preco)} 💰`}</button></div>`;
+}
+async function carregaMembros(q) {
+  try { const r = await Ponte.send("membros", { q }, { timeout: 15000 }); membrosCache = r.lista; $("#membrosDl").innerHTML = r.lista.map(m => `<option value="${esc(m.nome)}">`).join(""); } catch (_) {}
+}
+const idDoMembro = nome => (membrosCache.find(m => m.nome.toLowerCase() === String(nome).trim().toLowerCase()) || {}).id;
+async function comprarItem(i, f) {
+  const a = { item: i.id };
+  if (/alvo/.test(i.precisa || "")) { a.alvo = idDoMembro(f.querySelector(".fAlvo").value); if (!a.alvo) return toast("escolhe a pessoa da lista"); }
+  if (/texto/.test(i.precisa || "")) { a.texto = f.querySelector(".fTexto").value.trim(); if (!a.texto) return toast("escreve o texto"); }
+  if (i.precisa === "cor") a.texto = f.querySelector(".fCor").value;
+  if (i.precisa === "emoji") { const e = f.querySelector("[data-emo].sel"); if (!e) return toast("escolhe um emoji"); a.texto = e.dataset.emo; }
+  if (!confirm(`Comprar ${i.nome} por ${fmtN(i.preco)} DarkCoins?`)) return;
+  try { const r = await Ponte.send("comprar", a, { timeout: 40000 }); toast(String(r.msg).replace(/\*\*/g, "").split("\n")[0], 6000); lojaAberto = ""; loadCoins(); } catch (e) { toast("❌ " + e.message); }
+}
+// gráfico de linha simples (SVG) do saldo nos 7 dias
+function grafico(serie) {
+  if (!serie.length) return "sem dados ainda";
+  const W = 320, H = 150, P = 26, vs = serie.map(x => x.v), max = Math.max(...vs, 1), min = Math.min(...vs, 0);
+  const x = i => P + i * (W - P - 8) / Math.max(1, serie.length - 1), y = v => H - 22 - (v - min) * (H - 40) / Math.max(1, max - min);
+  const pts = serie.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(" ");
+  const dias = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+  return `<svg viewBox="0 0 ${W} ${H}"><defs><linearGradient id="gg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--acc)" stop-opacity=".45"/><stop offset="1" stop-color="var(--acc)" stop-opacity="0"/></linearGradient></defs>
+    <polygon points="${x(0)},${H - 22} ${pts} ${x(serie.length - 1)},${H - 22}" fill="url(#gg)"/><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+    ${serie.map((p, i) => `<circle cx="${x(i)}" cy="${y(p.v)}" r="3.5" fill="var(--acc)"/><text x="${x(i)}" y="${H - 6}" font-size="10" fill="var(--dim)" text-anchor="middle">${dias[new Date(p.dia + "T12:00:00").getDay()]}</text>`).join("")}
+    <text x="${x(serie.length - 1)}" y="${y(vs.at(-1)) - 8}" font-size="11" font-weight="700" fill="var(--txt)" text-anchor="end">${fmtN(vs.at(-1))}</text></svg>`;
+}
+$("#cDaily").onclick = async () => { try { const r = await Ponte.send("daily", {}, { timeout: 20000 }); toast(String(r.texto).replace(/\*\*/g, ""), 5000); loadCoins(); } catch (e) { toast("❌ " + e.message); } };
+async function loadRank(pag = rkPag) {
+  try {
+    const r = await Ponte.send("ranking", { aba: rkAba, pag }, { timeout: 20000 }); rkPag = r.pag; rkPags = r.pags;
+    $("#cRank").innerHTML = r.lista.map(x => `<div><span class="pos">${x.pos <= 3 ? ["🥇", "🥈", "🥉"][x.pos - 1] : x.pos}</span><span style="flex:1" class="${x.eu ? "eu" : ""}">${esc(x.nome)}${x.eu ? " (você)" : ""}</span><b>${x.txt ? esc(x.txt) : fmtN(x.v) + " 💰"}</b></div>`).join("") || `<div class="muted">ninguém ainda</div>`;
+    $("#rkPag").textContent = `${r.pag + 1}/${r.pags}${r.minhaPos ? ` • você é #${r.minhaPos}` : ""}`; $("#rkPrev").disabled = r.pag <= 0; $("#rkNext").disabled = r.pag >= r.pags - 1;
+  } catch (e) { $("#cRank").innerHTML = `<div class="muted">❌ ${esc(e.message)}</div>`; }
+}
+document.querySelectorAll("[data-rk]").forEach(b => b.onclick = () => { rkAba = b.dataset.rk; rkPag = 0; document.querySelectorAll("[data-rk]").forEach(x => x.classList.toggle("sel", x === b)); loadRank(0); });
+$("#rkPrev").onclick = () => loadRank(rkPag - 1); $("#rkNext").onclick = () => loadRank(rkPag + 1); $("#rkEu").onclick = () => loadRank("eu");
+
+// ---------- 🔔 notificações ----------
+let notifD = null, pushLigado = false;
+const horas = sel => { $(sel).innerHTML = Array.from({ length: 24 }, (_, h) => `<option value="${h}">${String(h).padStart(2, "0")}h</option>`).join(""); };
+horas("#nDailyHora"); horas("#nSil0"); horas("#nSil1");
+async function loadNotif() {
+  try {
+    notifD = await Ponte.send("notifGet", {}, { timeout: 20000 }); renderNotif();
+    if (notifD.amigos.length || notifD.call !== "nada") carregaMembros("");
+  } catch (_) {}
+  pushStatus();
+}
+function renderNotif() {
+  const d = notifD; if (!d) return;
+  $("#nCall").value = d.call; $("#nAmigosBox").style.display = d.call === "amigos" ? "" : "none";
+  $("#nMencao").checked = d.mencao; $("#nLives").checked = d.lives; $("#nPromos").checked = d.promos; $("#nDaily").checked = d.daily;
+  $("#nDailyHora").value = d.dailyHora; $("#nSil0").value = d.silencio[0]; $("#nSil1").value = d.silencio[1];
+  const nome = id => (membrosCache.find(m => m.id === id) || {}).nome || "…";
+  $("#nAmigos").innerHTML = d.amigos.length ? d.amigos.map(id => `<button class="chip" data-tira="${esc(id)}">✕ ${esc(nome(id))}</button>`).join("") : `<span class="muted">ninguém ainda — adiciona aqui embaixo</span>`;
+  $("#nAmigos").querySelectorAll("[data-tira]").forEach(b => b.onclick = () => salvaNotif({ amigos: d.amigos.filter(x => x !== b.dataset.tira) }));
+}
+async function salvaNotif(p) { try { notifD = await Ponte.send("notifSet", p, { timeout: 20000 }); renderNotif(); } catch (e) { toast("❌ " + e.message); } }
+$("#nCall").onchange = () => salvaNotif({ call: $("#nCall").value });
+[["#nMencao", "mencao"], ["#nLives", "lives"], ["#nPromos", "promos"], ["#nDaily", "daily"]].forEach(([s, k]) => $(s).onchange = () => salvaNotif({ [k]: $(s).checked }));
+$("#nDailyHora").onchange = () => salvaNotif({ dailyHora: +$("#nDailyHora").value });
+$("#nSil0").onchange = $("#nSil1").onchange = () => salvaNotif({ silencio: [+$("#nSil0").value, +$("#nSil1").value] });
+$("#nAmigoIn").oninput = () => carregaMembros($("#nAmigoIn").value);
+$("#nAmigoAdd").onclick = () => { const id = idDoMembro($("#nAmigoIn").value); if (!id) return toast("escolhe a pessoa da lista"); $("#nAmigoIn").value = ""; salvaNotif({ amigos: [...(notifD ? notifD.amigos : []), id] }); };
+async function pushStatus() {
+  if (!N.on()) { $("#pushTxt").textContent = "só funciona no app instalado no celular"; return; }
+  try { const r = await N.call("DarkNative", "pushStatus"); pushLigado = !!(r.ligado || r.salvo); $("#optPush").checked = pushLigado; if (r.ligado) $("#pushTxt").innerHTML = `<span class="listening">● ligado</span> — avisos chegam mesmo com o app fechado${r.conectado ? "" : " (conectando…)"}`; } catch (_) {}
+}
+$("#optPush").onchange = async () => {
+  const on = $("#optPush").checked;
+  if (!N.on()) { $("#optPush").checked = false; return toast("isso só funciona no app instalado no celular"); }
+  try { await widgetCfg(); await N.call("DarkNative", on ? "pushIniciar" : "pushParar"); toast(on ? "🔔 pronto! se o celular perguntar, deixa o Dark rodar sem economia de bateria" : "notificações em segundo plano desligadas", 5000); }
+  catch (e) { $("#optPush").checked = !on; toast("❌ " + (e.message || e)); }
+  setTimeout(pushStatus, 1500);
+};
+// tocou na notificação → abre a tela certa
+async function checaPendente() {
+  if (!N.on()) return;
+  try {
+    const { acao } = await N.call("DarkNative", "pendente"); if (!acao) return;
+    if (acao === "daily") { go("coins"); setTimeout(() => { if (!$("#cDaily").disabled) $("#cDaily").click(); }, 1500); }
+    else if (acao === "coins") go("coins");
+    else if (acao === "falar") { go("chat"); toast("🎙️ segura o microfone e fala", 4000); }
+    else if (acao === "discord") runPhone([{ tipo: "abrir", nome: "discord" }]);
+    else if (acao === "call") go("painel");
+  } catch (_) {}
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && Ponte.T) checaPendente(); });
+
+// ---------- 🎨 tema ----------
+const CORES_T = ["#8b5cf6", "#3b82f6", "#22c55e", "#ef4444", "#ec4899", "#f97316", "#06b6d4", "#eab308"];
+const FUNDOS_T = { escuro: ["#111214", "#1b1c20", "#232429", "#2e3036"], amoled: ["#000000", "#0d0d0f", "#17171a", "#232327"], azul: ["#0b1220", "#152036", "#1d2b47", "#2a3a5c"], roxo: ["#120b20", "#1d1433", "#281c46", "#382a5e"] };
+function escurece(hex, f = .8) { const n = parseInt(hex.slice(1), 16); return "#" + [16, 8, 0].map(b => Math.round(((n >> b) & 255) * f).toString(16).padStart(2, "0")).join(""); }
+function aplicaTema() {
+  let t = {}; try { t = JSON.parse(store.get("dark_tema") || "{}"); } catch (_) {}
+  const r = document.documentElement.style, cor = t.cor || "#8b5cf6", f = FUNDOS_T[t.fundo] || FUNDOS_T.escuro;
+  r.setProperty("--acc", cor); r.setProperty("--acc2", escurece(cor)); r.setProperty("--bg", f[0]); r.setProperty("--card", f[1]); r.setProperty("--card2", f[2]); r.setProperty("--line", f[3]);
+  $("#temaCores").innerHTML = CORES_T.map(c => `<button class="sw${c === cor ? " sel" : ""}" data-cor="${c}" style="background:${c}" aria-label="cor ${c}"></button>`).join("");
+  $("#temaFundos").innerHTML = Object.keys(FUNDOS_T).map(k => `<button class="chip${k === (t.fundo || "escuro") ? " sel" : ""}" data-fundo="${k}">${{ escuro: "⚫ escuro", amoled: "🖤 preto (AMOLED)", azul: "🔵 azulado", roxo: "🟣 roxo" }[k]}</button>`).join("");
+  $("#temaCores").querySelectorAll("[data-cor]").forEach(b => b.onclick = () => { t.cor = b.dataset.cor; store.set("dark_tema", JSON.stringify(t)); aplicaTema(); });
+  $("#temaFundos").querySelectorAll("[data-fundo]").forEach(b => b.onclick = () => { t.fundo = b.dataset.fundo; store.set("dark_tema", JSON.stringify(t)); aplicaTema(); });
+}
+aplicaTema();
+
 // ---------- 📲 widget da tela inicial ----------
 async function widgetCfg() {
   if (!N.on()) return;
@@ -430,7 +575,7 @@ async function start(code) {
   await Ponte.setup(code);
   $("#pair").classList.add("hidden"); ["#hdr", "#main", "#nav"].forEach(s => $(s).classList.remove("hidden"));
   go("painel");
-  widgetCfg();
+  widgetCfg(); checaPendente();
 }
 $("#pairBtn").onclick = () => {
   const btn = $("#pairBtn"); btn.disabled = true;

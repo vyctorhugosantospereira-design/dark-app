@@ -11,7 +11,12 @@ public class DarkBootReceiver extends BroadcastReceiver {
     public void onReceive(Context ctx, Intent intent) {
         String a = intent == null ? "" : String.valueOf(intent.getAction());
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a) && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(a)) return;
-        if (!ctx.getSharedPreferences("dark", Context.MODE_PRIVATE).getBoolean("base_ligado", false)) return;
+        android.content.SharedPreferences p = ctx.getSharedPreferences("dark", Context.MODE_PRIVATE);
+        if (p.getBoolean("push_ligado", false)) try { // 🔔 notificações com o app fechado
+            Intent i = new Intent(ctx, DarkPushService.class);
+            if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
+        } catch (Exception ignored) {}
+        if (!p.getBoolean("base_ligado", false)) return;
         try {
             Intent i = new Intent(ctx, DarkBaseService.class);
             if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i); else ctx.startService(i);
