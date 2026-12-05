@@ -133,6 +133,9 @@ namespace DarkPC
             var q = Norm(nome);
             if (q.Length == 0) return (false, "qual programa?");
             if (nome.StartsWith("http")) { Process.Start(new ProcessStartInfo(nome) { UseShellExecute = true }); return (true, nome); }
+            // link de jogo: steam://rungameid/730, com.epicgames.launcher://apps/Fortnite?action=launch, roblox://... (abre pelo programa dono do link)
+            if (System.Text.RegularExpressions.Regex.IsMatch(nome.Trim(), @"^[a-z][a-z0-9+.\-]{1,40}://\S+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase) && !nome.Trim().StartsWith("file:", StringComparison.OrdinalIgnoreCase))
+            { Process.Start(new ProcessStartInfo(nome.Trim()) { UseShellExecute = true }); return (true, nome.Trim()); }
             // caminho de arquivo (ex.: C:\ARK\start.bat do servidor): abre na pasta dele
             var cam = Environment.ExpandEnvironmentVariables(nome.Trim().Trim('"'));
             if ((cam.Contains(":\\") || cam.StartsWith("\\\\")) && (File.Exists(cam) || Directory.Exists(cam)))

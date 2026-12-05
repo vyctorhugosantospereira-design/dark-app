@@ -39,7 +39,62 @@ if (!x.includes("DarkBaseService")) x = x.replace("</application>", `        <se
             <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
         </receiver>
     </application>`);
+// 📲 widget da tela inicial (DarkCoins + quem tá na call + 🎮 jogar o último)
+if (!x.includes("DarkWidget")) x = x.replace("</application>", `        <receiver android:name=".DarkWidget" android:exported="false" android:label="Dark">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/dark_widget_info" />
+        </receiver>
+    </application>`);
 fs.writeFileSync(mf, x);
+{
+  const R = path.join(A, "res");
+  for (const d of ["layout", "xml", "drawable"]) fs.mkdirSync(path.join(R, d), { recursive: true });
+  fs.writeFileSync(path.join(R, "xml", "dark_widget_info.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:minWidth="250dp" android:minHeight="110dp" android:targetCellWidth="4" android:targetCellHeight="2"
+    android:minResizeWidth="180dp" android:minResizeHeight="80dp" android:resizeMode="horizontal|vertical"
+    android:updatePeriodMillis="1800000" android:initialLayout="@layout/dark_widget" android:previewLayout="@layout/dark_widget"
+    android:description="@string/dark_widget_desc" android:widgetCategory="home_screen" />
+`);
+  fs.writeFileSync(path.join(R, "drawable", "dark_widget_bg.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <gradient android:startColor="#F02A1660" android:endColor="#F0120A2A" android:angle="315" />
+    <corners android:radius="22dp" />
+    <stroke android:width="1dp" android:color="#558B5CF6" />
+</shape>
+`);
+  fs.writeFileSync(path.join(R, "drawable", "dark_widget_btn.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#338B5CF6" /><corners android:radius="14dp" />
+</shape>
+`);
+  fs.writeFileSync(path.join(R, "layout", "dark_widget.xml"), `<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/dw_raiz"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical"
+    android:background="@drawable/dark_widget_bg" android:padding="12dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <TextView android:id="@+id/dw_coins" android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content"
+            android:text="💰 — DarkCoins" android:textColor="#FFFFFF" android:textSize="19sp" android:textStyle="bold" android:maxLines="1" android:ellipsize="end" />
+        <TextView android:id="@+id/dw_jogar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🎮"
+            android:textSize="18sp" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:background="@drawable/dark_widget_btn" />
+        <TextView android:id="@+id/dw_atualizar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="🔄"
+            android:textSize="18sp" android:layout_marginLeft="6dp" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="4dp" android:paddingBottom="4dp" android:background="@drawable/dark_widget_btn" />
+    </LinearLayout>
+    <TextView android:id="@+id/dw_nivel" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="⭐ toca 🔄 pra carregar" android:textColor="#C4B5FD" android:textSize="13sp" android:maxLines="1" android:ellipsize="end" android:layout_marginTop="2dp" />
+    <TextView android:id="@+id/dw_call" android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:text="" android:textColor="#EDE9FE" android:textSize="13sp" android:layout_marginTop="6dp" android:ellipsize="end" />
+    <TextView android:id="@+id/dw_musica" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="" android:textColor="#A78BFA" android:textSize="12sp" android:maxLines="1" android:ellipsize="end" android:visibility="gone" />
+    <TextView android:id="@+id/dw_rodape" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="" android:textColor="#8B7FB8" android:textSize="11sp" android:maxLines="2" android:ellipsize="end" />
+</LinearLayout>
+`);
+  const sx = path.join(R, "values", "strings.xml");
+  let st = fs.readFileSync(sx, "utf8");
+  if (!st.includes("dark_widget_desc")) st = st.replace("</resources>", `    <string name="dark_widget_desc">DarkCoins, quem tá na call e jogar no PC</string>\n</resources>`);
+  fs.writeFileSync(sx, st);
+}
 // código nativo do Dark (plugin + serviço de escuta)
 const javaDir = path.join(A, "java", "com", "darkweaver", "app");
 for (const f of fs.readdirSync(path.join(__dirname, "..", "native"))) if (f.endsWith(".java")) fs.copyFileSync(path.join(__dirname, "..", "native", f), path.join(javaDir, f));

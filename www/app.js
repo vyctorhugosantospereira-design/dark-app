@@ -120,7 +120,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
+  if (t === "painel") loadStatus(); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -315,6 +315,40 @@ $("#pcAbrir").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAca
 $("#pcFechar").onclick = () => { const v = $("#pcApp").value.trim(); if (v) pcAcao("fechar", v); };
 $("#pcApp").onkeydown = e => { if (e.key === "Enter") $("#pcAbrir").click(); };
 
+// ---------- 🎮 jogar (rotina: liga o PC se precisar e abre o jogo) ----------
+let jogosD = null, jogarEditando = false;
+function renderJogos() {
+  const d = jogosD; if (!d) return;
+  if (d.semPC) { $("#jogarInfo").innerHTML = "instala o DarkPC primeiro: manda <b>!pc</b> no privado do Dark"; $("#jogarChips").innerHTML = ""; return; }
+  $("#jogarInfo").innerHTML = d.online ? '<span class="listening">● PC ligado</span> — toca no jogo pra abrir' : "⚫ PC desligado — toca no jogo que eu ligo o PC e abro sozinho";
+  const ult = d.ultimo ? (d.favoritos.find(j => j.alvo === d.ultimo) || { nome: d.ultimo }).nome : "";
+  $("#jogarUlt").disabled = !ult; $("#jogarUlt").textContent = ult ? "↩️ " + ult : "↩️ Jogar o último";
+  $("#jogarEdit").textContent = jogarEditando ? "✔️ Pronto" : "✏️ Editar";
+  $("#jogarChips").innerHTML = d.favoritos.length ? d.favoritos.map((j, i) => `<button class="chip" data-j="${i}">${jogarEditando ? "✕ " : "🎮 "}${esc(j.nome)}</button>`).join("") : `<span class="muted">ainda sem jogos salvos — digita o nome aqui embaixo e toca na ⭐</span>`;
+  $("#jogarChips").querySelectorAll("[data-j]").forEach(b => b.onclick = () => { const j = d.favoritos[+b.dataset.j]; jogarEditando ? jogoSalvar(j.nome, "", true) : jogar(j.nome); });
+  if (d.apps && d.apps.length) { pcApps = d.apps; renderPcApps(); }
+}
+async function loadJogos() { try { jogosD = await Ponte.send("jogos", {}, { timeout: 30000 }); renderJogos(); } catch (e) { $("#jogarInfo").textContent = "❌ " + e.message; } }
+async function jogar(nome) {
+  if (!nome) return; toast("🎮 " + nome + "…", 2500);
+  try { const r = await Ponte.send("jogar", { jogo: nome }, { timeout: 45000 }); const extra = await runPhone(r.phone); toast([r.reply.replace(/\*\*/g, ""), ...extra].join(" • "), 6000); if (r.jogos) { jogosD = r.jogos; renderJogos(); } }
+  catch (e) { toast("❌ " + e.message); }
+}
+async function jogoSalvar(nome, alvo = "", remover = false) {
+  try { jogosD = await Ponte.send("jogoSalvar", { nome, alvo, remover }, { timeout: 25000 }); renderJogos(); toast(remover ? "🗑️ tirei " + nome : "⭐ salvei " + nome); } catch (e) { toast("❌ " + e.message); }
+}
+$("#jogarBtn").onclick = () => { const v = $("#jogarIn").value.trim(); if (v) jogar(v); };
+$("#jogarIn").onkeydown = e => { if (e.key === "Enter") $("#jogarBtn").click(); };
+$("#jogarSalvar").onclick = () => { const v = $("#jogarIn").value.trim(); if (!v) return toast("digita o nome do jogo (ou escolhe da lista do PC)"); const [nome, alvo] = v.split(/\s*=\s*/); jogoSalvar(nome, alvo || ""); $("#jogarIn").value = ""; };
+$("#jogarUlt").onclick = () => { const d = jogosD; if (d && d.ultimo) jogar((d.favoritos.find(j => j.alvo === d.ultimo) || { nome: d.ultimo }).nome); };
+$("#jogarEdit").onclick = () => { jogarEditando = !jogarEditando; renderJogos(); };
+
+// ---------- 📲 widget da tela inicial ----------
+async function widgetCfg() {
+  if (!N.on()) return;
+  try { await N.call("DarkNative", "widgetCfg", { relay: Ponte.relay, key: Ponte.keyB64, cmd: Ponte.T.cmd, res: Ponte.T.res }); } catch (_) {}
+}
+
 // ---------- música ----------
 function renderMusic(m) {
   if (!m) { $("#npTitle").textContent = "bot de música desligado"; $("#npArt").innerHTML = NOTE; return; }
@@ -396,6 +430,7 @@ async function start(code) {
   await Ponte.setup(code);
   $("#pair").classList.add("hidden"); ["#hdr", "#main", "#nav"].forEach(s => $(s).classList.remove("hidden"));
   go("painel");
+  widgetCfg();
 }
 $("#pairBtn").onclick = () => {
   const btn = $("#pairBtn"); btn.disabled = true;

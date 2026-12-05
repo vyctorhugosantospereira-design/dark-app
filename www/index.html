@@ -199,6 +199,13 @@ body.naoAdm .adm{display:none!important}
     </section>
 
     <section data-tab="casa" class="hidden">
+      <div class="card" id="jogarCard">
+        <h2>🎮 Jogar</h2>
+        <div class="muted" id="jogarInfo">escolhe o jogo: se o PC estiver desligado eu ligo e abro sozinho quando ele ligar</div>
+        <div class="chips" id="jogarChips" style="margin-top:10px"></div>
+        <div class="row" style="margin-top:8px"><input id="jogarIn" placeholder="nome do jogo ou programa do PC" list="pcApps" autocomplete="off"><button class="btn p" id="jogarBtn" style="white-space:nowrap">Jogar</button><button class="btn" id="jogarSalvar" title="salvar nos meus jogos">⭐</button></div>
+        <div class="row" style="margin-top:8px"><button class="btn" style="flex:1" id="jogarUlt" disabled>↩️ Jogar o último</button><button class="btn" style="flex:1" id="jogarEdit">✏️ Editar</button></div>
+      </div>
       <div class="card" id="pcCard">
         <h2>Meu PC</h2>
         <div id="pcInfo" class="muted">carregando…</div>

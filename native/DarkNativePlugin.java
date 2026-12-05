@@ -85,6 +85,22 @@ public class DarkNativePlugin extends Plugin {
         call.resolve(o);
     }
 
+    // ---------- 📲 widget da tela inicial: guarda a chave da ponte pro widget pedir os dados sozinho ----------
+    @PluginMethod
+    public void widgetCfg(PluginCall call) {
+        try {
+            getContext().getSharedPreferences(DarkWidget.PREFS, Context.MODE_PRIVATE).edit()
+                .putString("relay", call.getString("relay", "https://ntfy.sh"))
+                .putString("key", call.getString("key", ""))
+                .putString("cmd", call.getString("cmd", ""))
+                .putString("res", call.getString("res", ""))
+                .apply();
+            if (DarkWidget.temWidget(getContext())) DarkWidget.atualizarJa(getContext());
+            JSObject o = new JSObject(); o.put("temWidget", DarkWidget.temWidget(getContext()));
+            call.resolve(o);
+        } catch (Exception e) { call.reject(e.getMessage()); }
+    }
+
     // ---------- sempre escutando ----------
     @PluginMethod
     public void escutaIniciar(PluginCall call) {
