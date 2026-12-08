@@ -2,7 +2,7 @@ name: Episódio do dia do Dark
 
 on:
   schedule:
-    - cron: '30 21 * * *'   # 18:30 em Brasília: dá tempo de montar e posta às 19h
+    - cron: '50 20 * * *'   # 17:50 em Brasília: monta os 3 episódios e posta às 19h
   workflow_dispatch:
     inputs:
       teste:
@@ -20,7 +20,7 @@ concurrency: { group: 'episodio-${{ github.ref }}', cancel-in-progress: false }
 jobs:
   episodio:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -40,7 +40,7 @@ jobs:
           if [ -z "$CH" ]; then npm i --no-audit --no-fund playwright@1 && timeout 300 npx playwright install chromium && CH=$(ls -d ~/.cache/ms-playwright/chromium-*/chrome-linux*/chrome | head -1); fi
           echo "CHROME=$CH" >> "$GITHUB_ENV"; ffmpeg -version | head -1; "$CH" --version
       - name: Fazer o episódio
-        timeout-minutes: 25
+        timeout-minutes: 80
         working-directory: episodios
         env:
           DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
@@ -55,13 +55,13 @@ jobs:
         if: github.event_name != 'push' && !inputs.teste
         run: |
           git config user.name "Dark" && git config user.email "dark@users.noreply.github.com"
-          git add episodios/historico.json && git commit -m "📺 episódio do dia" && git push || echo "nada pra salvar"
+          git add episodios/historico*.json && git commit -m "📺 episódio do dia" && git push || echo "nada pra salvar"
       - name: Publicar o vídeo de teste
         if: always() && (github.event_name == 'push' || inputs.teste)
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh release view episodio-teste > /dev/null 2>&1 || gh release create episodio-teste --prerelease --title "Episódio de teste" --notes "vídeo de teste do episódio do Dark"
-          for f in episodios/saida/episodio.mp4 episodios/saida/timeline.json; do [ -f "$f" ] && gh release upload episodio-teste "$f" --clobber; done
+          for f in episodios/saida/episodio_*.mp4 episodios/saida/timeline_*.json; do [ -f "$f" ] && gh release upload episodio-teste "$f" --clobber; done
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: episodio, path: episodios/saida/episodio.mp4, if-no-files-found: ignore, retention-days: 7 }
+        with: { name: episodio, path: episodios/saida/episodio_*.mp4, if-no-files-found: ignore, retention-days: 7 }

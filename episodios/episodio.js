@@ -2,10 +2,13 @@
 // 1) lê o que rolou no servidor  2) IA escreve o roteiro  3) vozes  4) trilha  5) desenha  6) posta no Discord
 // Segredos (Settings → Secrets → Actions): DISCORD_TOKEN (token do bot), GEMINI_API_KEY, GROQ_API_KEY (opcional)
 const fs = require("fs"), path = require("path"), { execFileSync, spawn } = require("child_process");
-const DIR = __dirname, OUT = path.join(DIR, "saida"); fs.mkdirSync(OUT, { recursive: true });
+const DIR = __dirname, SAIDA = path.join(DIR, "saida"); let OUT = SAIDA; fs.mkdirSync(SAIDA, { recursive: true });
 const ENV = process.env, TOKEN = (ENV.DISCORD_TOKEN || "").trim(), GKEY = (ENV.GEMINI_API_KEY || "").trim(), QKEY = (ENV.GROQ_API_KEY || "").trim();
-const GUILD = ENV.GUILD_ID || "1566286859754020974", TESTE = ENV.TESTE === "1", POSTAR = !TESTE && !!TOKEN;
-const HIST = path.join(DIR, "historico.json");
+const PRINCIPAL = "1566286859754020974";
+const GUILDS = String(ENV.GUILDS || `${PRINCIPAL},1532929642355490836,1570975494730424360`).split(",").map(x => x.trim()).filter(Boolean);
+let GUILD = GUILDS[0];
+const TESTE = ENV.TESTE === "1", POSTAR = !TESTE && !!TOKEN;
+const histDe = gid => path.join(DIR, gid === PRINCIPAL ? "historico.json" : `historico_${gid}.json`);
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const rnd = a => a[Math.floor(Math.random() * a.length)];
@@ -258,13 +261,11 @@ async function renderizar(TL) {
 
 // ---------------- 6) postar ----------------
 async function postar(arq, TL) {
-  let canal = ENV.CANAL_EPISODIOS || "1579932968787378307"; // canal escolhido pelo Hygor
+  let canal = GUILD === PRINCIPAL ? (ENV.CANAL_EPISODIOS || "1579932968787378307") : null; // canal escolhido pelo Hygor no principal
   if (!canal) {
     const cs = await dc(`/guilds/${GUILD}/channels`); canal = cs.find(c => c.type === 0 && /epis[oó]dio/i.test(c.name))?.id;
-    if (!canal) { canal = (await dc(`/guilds/${GUILD}/channels`, { method: "POST", json: { name: "📺│episódios-do-dark", type: 0, topic: "Episódio novo do Dark todo dia às 19h 🕷️" } })).id; log("📺 criei o canal de episódios"); }
+    if (!canal) { canal = (await dc(`/guilds/${GUILD}/channels`, { method: "POST", json: { name: "📺・episódios-do-dark", type: 0, topic: "Episódio novo do Dark todo dia às 19h 🕷️" } })).id; log("📺 criei o canal de episódios"); }
   }
-  // espera dar 19h certinho (22:00 UTC) se chegou cedo
-  if (ENV.ESPERAR_19H === "1") { const alvo = new Date(); alvo.setUTCHours(22, 0, 0, 0); const falta = alvo - Date.now(); if (falta > 0 && falta < 50 * 60e3) { log(`⏳ esperando ${Math.round(falta / 60e3)} min pra dar 19h`); await sleep(falta); } }
   const fd = new FormData();
   fd.append("payload_json", JSON.stringify({ content: `📺 **DARK — Episódio ${TL.numero}: ${TL.titulo}**${TL.sinopse ? `\n${TL.sinopse}` : ""}\n-# episódio novo todo dia às 19h`, allowed_mentions: { parse: [] } }));
   fd.append("files[0]", new Blob([fs.readFileSync(arq)], { type: "video/mp4" }), `dark-episodio-${TL.numero}.mp4`);
@@ -272,13 +273,35 @@ async function postar(arq, TL) {
   log("✅ postado no Discord");
 }
 
+async function esperar19h() {
+  const alvo = new Date(); alvo.setUTCHours(22, 0, 0, 0); const falta = alvo - Date.now();
+  if (falta > 0 && falta < 80 * 60e3) { log(`⏳ esperando ${Math.round(falta / 60e3)} min pra dar 19h`); await sleep(falta); }
+}
 (async () => {
-  const hist = fs.existsSync(HIST) ? JSON.parse(fs.readFileSync(HIST, "utf8")) : [], n = hist.length + 1;
-  const fatos = await coletar().catch(e => { log("⚠️ não consegui ler o servidor:", e.message); return { msgs: [], nomes: [], interacoes: [] }; });
-  if (ENV.NOMES_TESTE) fatos.nomes = ENV.NOMES_TESTE.split(",");
-  const ep = ENV.ROTEIRO ? limpar(JSON.parse(fs.readFileSync(ENV.ROTEIRO, "utf8")), fatos.nomes) : await roteiro(fatos, hist, n);
-  const TL = await montar(ep, n);
-  const arq = await renderizar(TL);
-  if (POSTAR) { await postar(arq, TL); hist.push({ n, data: new Date().toISOString().slice(0, 10), titulo: TL.titulo, sinopse: TL.sinopse }); fs.writeFileSync(HIST, JSON.stringify(hist, null, 1)); }
-  else log("🧪 modo teste: não postei no Discord");
+  const prontos = [];
+  // 1) faz o episódio de cada servidor (com a galera de lá)
+  for (const gid of GUILDS) {
+    GUILD = gid; OUT = path.join(SAIDA, gid); fs.mkdirSync(OUT, { recursive: true });
+    log(`===== 🌐 servidor ${gid} =====`);
+    try {
+      if (TOKEN && !(await dc(`/guilds/${gid}`).catch(() => null))) { log("⏭️ o Dark não tá nesse servidor, pulando"); continue; }
+      const hist = fs.existsSync(histDe(gid)) ? JSON.parse(fs.readFileSync(histDe(gid), "utf8")) : [], n = hist.length + 1;
+      const fatos = await coletar().catch(e => { log("⚠️ não consegui ler o servidor:", e.message); return { msgs: [], nomes: [], interacoes: [] }; });
+      if (ENV.NOMES_TESTE) fatos.nomes = ENV.NOMES_TESTE.split(",");
+      const ep = ENV.ROTEIRO ? limpar(JSON.parse(fs.readFileSync(ENV.ROTEIRO, "utf8")), fatos.nomes) : await roteiro(fatos, hist, n);
+      const TL = await montar(ep, n);
+      const arq = await renderizar(TL);
+      fs.copyFileSync(arq, path.join(SAIDA, `episodio_${gid}.mp4`)); fs.copyFileSync(path.join(OUT, "timeline.json"), path.join(SAIDA, `timeline_${gid}.json`));
+      prontos.push({ gid, arq, TL, hist, n });
+    } catch (e) { console.error(`❌ servidor ${gid}:`, e.stack || e.message); }
+  }
+  if (!prontos.length) throw new Error("nenhum episódio saiu");
+  // 2) posta todos às 19h
+  if (!POSTAR) return log("🧪 modo teste: não postei no Discord");
+  if (ENV.ESPERAR_19H === "1") await esperar19h();
+  for (const p of prontos) {
+    GUILD = p.gid;
+    try { await postar(p.arq, p.TL); p.hist.push({ n: p.n, data: new Date().toISOString().slice(0, 10), titulo: p.TL.titulo, sinopse: p.TL.sinopse }); fs.writeFileSync(histDe(p.gid), JSON.stringify(p.hist, null, 1)); }
+    catch (e) { console.error(`❌ postar no servidor ${p.gid}:`, e.message); }
+  }
 })().catch(e => { console.error("❌", e.stack || e.message); process.exit(1); });
