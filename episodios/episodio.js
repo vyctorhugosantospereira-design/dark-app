@@ -236,7 +236,7 @@ async function renderizar(TL) {
 
 // ---------------- 6) postar ----------------
 async function postar(arq, TL) {
-  let canal = ENV.CANAL_EPISODIOS;
+  let canal = ENV.CANAL_EPISODIOS || "1579932968787378307"; // canal escolhido pelo Hygor
   if (!canal) {
     const cs = await dc(`/guilds/${GUILD}/channels`); canal = cs.find(c => c.type === 0 && /epis[oó]dio/i.test(c.name))?.id;
     if (!canal) { canal = (await dc(`/guilds/${GUILD}/channels`, { method: "POST", json: { name: "📺│episódios-do-dark", type: 0, topic: "Episódio novo do Dark todo dia às 19h 🕷️" } })).id; log("📺 criei o canal de episódios"); }
