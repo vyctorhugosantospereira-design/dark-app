@@ -1,0 +1,244 @@
+// 📺 Episódio do dia do Dark — roda no GitHub Actions (todo dia às 19h).
+// 1) lê o que rolou no servidor  2) IA escreve o roteiro  3) vozes  4) trilha  5) desenha  6) posta no Discord
+// Segredos (Settings → Secrets → Actions): DISCORD_TOKEN (token do bot), GEMINI_API_KEY, GROQ_API_KEY (opcional)
+const fs = require("fs"), path = require("path"), { execFileSync, spawn } = require("child_process");
+const DIR = __dirname, OUT = path.join(DIR, "saida"); fs.mkdirSync(OUT, { recursive: true });
+const ENV = process.env, TOKEN = (ENV.DISCORD_TOKEN || "").trim(), GKEY = (ENV.GEMINI_API_KEY || "").trim(), QKEY = (ENV.GROQ_API_KEY || "").trim();
+const GUILD = ENV.GUILD_ID || "1566286859754020974", TESTE = ENV.TESTE === "1", POSTAR = !TESTE && !!TOKEN;
+const HIST = path.join(DIR, "historico.json");
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rnd = a => a[Math.floor(Math.random() * a.length)];
+
+// ---------------- 1) Discord ----------------
+async function dc(rota, op = {}) {
+  for (let i = 0; i < 5; i++) {
+    const r = await fetch("https://discord.com/api/v10" + rota, { ...op, headers: { Authorization: "Bot " + TOKEN, ...(op.json ? { "Content-Type": "application/json" } : {}), ...(op.headers || {}) }, body: op.json ? JSON.stringify(op.json) : op.body });
+    if (r.status === 429) { const j = await r.json().catch(() => ({})); await sleep((j.retry_after || 1) * 1000 + 200); continue; }
+    if (!r.ok) throw new Error(`Discord ${rota} → ${r.status} ${(await r.text()).slice(0, 200)}`);
+    return r.status === 204 ? null : r.json();
+  }
+  throw new Error("Discord: muitas tentativas");
+}
+const PRIVADO = /log|staff|admin|mod|notas|verific|regra|anunc|epis|ticket|denun|cargo|bem-vind|boas/i;
+async function coletar() {
+  if (!TOKEN) return { msgs: [], nomes: [] };
+  const eu = await dc("/users/@me");
+  const canais = (await dc(`/guilds/${GUILD}/channels`)).filter(c => c.type === 0 && !PRIVADO.test(c.name))
+    .filter(c => !(c.permission_overwrites || []).some(o => o.id === GUILD && (BigInt(o.deny || 0) & (1n << 10n))))
+    .sort((a, b) => (BigInt(b.last_message_id || 0) > BigInt(a.last_message_id || 0) ? 1 : -1)).slice(0, 10);
+  const desde = Date.now() - 24 * 3600e3, msgs = [];
+  for (const c of canais) {
+    const lista = await dc(`/channels/${c.id}/messages?limit=100`).catch(() => []);
+    for (const m of lista) {
+      if (Date.parse(m.timestamp) < desde || !m.content || m.content.startsWith("!")) continue;
+      if (m.author.bot && m.author.id !== eu.id) continue;
+      msgs.push({ canal: c.name, uid: m.author.id, autor: m.author.id === eu.id ? "Dark" : (m.author.global_name || m.author.username), texto: m.content.replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/https?:\/\/\S+/g, "[link]").slice(0, 220), em: Date.parse(m.timestamp) });
+    }
+  }
+  msgs.sort((a, b) => a.em - b.em);
+  // apelido no servidor de quem mais falou
+  const conta = {}; for (const m of msgs) if (m.autor !== "Dark") conta[m.uid] = (conta[m.uid] || 0) + 1;
+  const top = Object.entries(conta).sort((a, b) => b[1] - a[1]).slice(0, 12), nomes = [];
+  for (const [uid] of top) {
+    const mem = await dc(`/guilds/${GUILD}/members/${uid}`).catch(() => null);
+    const nome = (mem?.nick || mem?.user?.global_name || mem?.user?.username || msgs.find(m => m.uid === uid).autor).replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "alguém";
+    nomes.push(nome); for (const m of msgs) if (m.uid === uid) m.autor = nome;
+  }
+  log(`📥 ${msgs.length} mensagens de ${canais.length} canais, ${nomes.length} pessoas`);
+  return { msgs, nomes };
+}
+
+// ---------------- 2) roteiro ----------------
+const TIPOS = ["chat", "call", "aventura", "coins", "treta", "noite"], LUGARES = ["cidade", "floresta", "praia", "espaco", "escola", "festa", "chuva"];
+const EMOS = ["neutro", "feliz", "rindo", "bravo", "susto", "triste", "piscando"];
+function promptRoteiro(fatos, hist, n) {
+  const amostra = fatos.msgs.slice(-160).map(m => `[#${m.canal}] ${m.autor}: ${m.texto}`).join("\n").slice(-9000);
+  return `Você escreve o EPISÓDIO ${n} de um desenho animado curto (45 a 70 segundos) que passa todo dia num servidor de Discord de amigos brasileiros.
+PROTAGONISTA: "Dark", o bot do servidor — uma aranhinha roxa fofa, zoeira, esperta, amiga de todo mundo, fala gíria brasileira (mano, kkkk, tlgd, rei). Ele zoa de leve, mas é do bem e sempre termina em paz. O criador dele é o Vyctor (Hygor), e o Dark defende ele.
+${fatos.msgs.length >= 12 ? `O QUE ROLOU NO SERVIDOR NAS ÚLTIMAS 24H (use como base, exagerando de forma engraçada):
+${amostra}
+Pessoas que mais falaram: ${fatos.nomes.join(", ")}.
+MISTURE: parte do episódio sobre coisas que realmente rolaram (com os nomes reais), parte uma aventura inventada do Dark com essa galera.` : `Hoje o servidor ficou quieto: invente uma aventura engraçada do Dark${fatos.nomes.length ? ` com a galera (${fatos.nomes.join(", ")})` : " com amigos inventados"}.`}
+REGRAS: humor leve de amigos; nada de humilhar alguém de verdade, nada de assunto sério/sensível (saúde, dinheiro, família, crime, política, sexo, religião), nada de palavrão pesado, não invente fato grave sobre pessoa real. Falas curtas e naturais, como gente falando (máx 110 caracteres). Episódios anteriores (não repita a mesma história): ${hist.slice(-7).map(h => h.titulo).join(" | ") || "nenhum"}.
+Responda SÓ com JSON neste formato:
+{"titulo":"até 40 caracteres","sinopse":"1 frase até 140 caracteres","elenco":[{"nome":"Nome","voz":"m ou f"}],
+ "cenas":[{"tipo":"chat|call|aventura|coins|treta|noite","lugar":"cidade|floresta|praia|espaco|escola|festa|chuva (só pra aventura)","canal":"nome do canal (chat) ou da call","falas":[{"quem":"Dark ou nome do elenco","texto":"...","emocao":"neutro|feliz|rindo|bravo|susto|triste|piscando"}]}]}
+Use 4 a 6 cenas e 14 a 22 falas no total; elenco de 1 a 5 pessoas (sem contar o Dark); cada cena com no máximo 4 pessoas do elenco; "chat" é conversa no canal de texto, "call" é na call de voz, "coins" é sobre DarkCoins/loja, "treta" é alguém provocando o Dark e ele ficando bravo e depois fazendo as pazes, "noite" é o fim do dia. A última cena termina com o Dark fechando o episódio.`;
+}
+function extraiJSON(txt) { const a = txt.indexOf("{"), b = txt.lastIndexOf("}"); return JSON.parse(txt.slice(a, b + 1)); }
+async function iaGemini(prompt) {
+  for (const model of ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"]) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GKEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: prompt }] }], generationConfig: { responseMimeType: "application/json", temperature: 1 } }) }).catch(() => null);
+    if (!r?.ok) { log(`  gemini ${model}: ${r?.status}`); continue; }
+    const j = await r.json(); const t = j.candidates?.[0]?.content?.parts?.map(p => p.text || "").join("");
+    if (t) return extraiJSON(t);
+  }
+  throw new Error("gemini sem resposta");
+}
+async function iaGroq(prompt) {
+  for (const model of ["llama-3.3-70b-versatile", "openai/gpt-oss-20b"]) {
+    const r = await fetch("https://api.groq.com/openai/v1/chat/completions", { method: "POST", headers: { Authorization: "Bearer " + QKEY, "Content-Type": "application/json" }, body: JSON.stringify({ model, temperature: 1, response_format: { type: "json_object" }, messages: [{ role: "user", content: prompt }] }) }).catch(() => null);
+    if (!r?.ok) { log(`  groq ${model}: ${r?.status}`); continue; }
+    const j = await r.json(); const t = j.choices?.[0]?.message?.content; if (t) return extraiJSON(t);
+  }
+  throw new Error("groq sem resposta");
+}
+// roteiro reserva (se nenhuma IA responder): histórias prontas com nomes da galera
+function roteiroReserva(fatos) {
+  const ns = [...fatos.nomes, "Zé", "Bia", "Léo", "Gabi"].filter((v, i, a) => a.indexOf(v) === i).slice(0, 3); const [a, b, c] = ns;
+  const lugar = rnd(["praia", "espaco", "floresta", "cidade", "escola"]);
+  const hist = [
+    { titulo: "O Dark perdeu o wi-fi", sinopse: "A internet cai e o Dark entra em pânico.", cenas: [
+      { tipo: "chat", canal: "geral", falas: [{ quem: a, texto: "alguém mais tá sem internet?", emocao: "neutro" }, { quem: b, texto: "o Dark sumiu da call kkkk", emocao: "rindo" }, { quem: "Dark", texto: "VOLTEI! a internet caiu e eu achei que tinha morrido mano", emocao: "susto" }] },
+      { tipo: "aventura", lugar, falas: [{ quem: "Dark", texto: "fui atrás de sinal até aqui, olha onde eu parei", emocao: "triste" }, { quem: a, texto: "Dark, o roteador tava desligado da tomada", emocao: "rindo" }, { quem: "Dark", texto: "…ninguém precisa saber disso, beleza?", emocao: "piscando" }] },
+      { tipo: "call", canal: "resenha", falas: [{ quem: b, texto: "solta aquela música, Dark!", emocao: "feliz" }, { quem: "Dark", texto: "pedido aceito, rei! aumenta esse som!", emocao: "feliz" }, { quem: a, texto: "esse bot é brabo demais", emocao: "rindo" }] },
+      { tipo: "treta", falas: [{ quem: c, texto: "Dark, tu é só um bot lerdo", emocao: "rindo" }, { quem: "Dark", texto: "LERDO? repete isso olhando nos meus oito olhos", emocao: "bravo" }, { quem: c, texto: "calma, foi zoeira, paz?", emocao: "susto" }, { quem: "Dark", texto: "paz, mas hoje tu fica sem DarkCoin kkkk", emocao: "rindo" }] },
+      { tipo: "noite", falas: [{ quem: "Dark", texto: "e foi isso galera, internet voltou e o Dark tá on!", emocao: "feliz" }] }] },
+    { titulo: "Chuva de DarkCoins", sinopse: "Uma chuva de moedas cai no servidor e todo mundo quer.", cenas: [
+      { tipo: "coins", falas: [{ quem: "Dark", texto: "galera, tá chovendo DarkCoin, pega o guarda-chuva ao contrário!", emocao: "rindo" }, { quem: a, texto: "eu vou comprar tudo da loja hoje", emocao: "feliz" }, { quem: b, texto: "deixa um pouco pra mim, guloso!", emocao: "bravo" }] },
+      { tipo: "chat", canal: "geral", falas: [{ quem: c, texto: "quem pegou mais moeda?", emocao: "neutro" }, { quem: "Dark", texto: `foi o ${a}, pegou até moeda que nem caiu ainda`, emocao: "piscando" }] },
+      { tipo: "aventura", lugar, falas: [{ quem: "Dark", texto: "vim esconder minhas moedas aqui, ninguém acha", emocao: "piscando" }, { quem: b, texto: "Dark… eu tô te vendo", emocao: "rindo" }, { quem: "Dark", texto: "não viu nada, isso é miragem", emocao: "susto" }] },
+      { tipo: "call", canal: "resenha", falas: [{ quem: "Dark", texto: "pra comemorar, festa na call!", emocao: "feliz" }, { quem: a, texto: "bora, solta o som!", emocao: "rindo" }] },
+      { tipo: "noite", falas: [{ quem: "Dark", texto: "dinheiro vem, dinheiro vai, mas a resenha fica. Fui!", emocao: "feliz" }] }] },
+  ];
+  const ep = rnd(hist); ep.elenco = ns.map(n => ({ nome: n, voz: /a$|bia|gabi/i.test(n) ? "f" : "m" })); return ep;
+}
+function limpar(ep) {
+  const el = (Array.isArray(ep.elenco) ? ep.elenco : []).filter(e => e?.nome && !/^dark$/i.test(e.nome)).slice(0, 5).map(e => ({ nome: String(e.nome).slice(0, 16), voz: e.voz === "f" ? "f" : "m" }));
+  const nomes = new Set(el.map(e => e.nome));
+  const cenas = (ep.cenas || []).slice(0, 6).map(c => {
+    const tipo = TIPOS.includes(c.tipo) ? c.tipo : "aventura";
+    let falas = (c.falas || []).filter(f => f && f.texto).slice(0, 7).map(f => {
+      let quem = /^dark$/i.test(String(f.quem).trim()) ? "Dark" : String(f.quem || "").trim().slice(0, 16);
+      if (quem !== "Dark" && !nomes.has(quem)) { if (el.length < 5 && quem) { el.push({ nome: quem, voz: "m" }); nomes.add(quem); } else quem = "Dark"; }
+      return { quem, texto: String(f.texto).replace(/\s+/g, " ").trim().slice(0, 130), emocao: EMOS.includes(f.emocao) ? f.emocao : "neutro" };
+    });
+    const elenco = [...new Set(falas.filter(f => f.quem !== "Dark").map(f => f.quem))].slice(0, 4);
+    falas = falas.filter(f => f.quem === "Dark" || elenco.includes(f.quem));
+    return { tipo, lugar: LUGARES.includes(c.lugar) ? c.lugar : rnd(LUGARES.filter(l => l !== "festa")), canal: String(c.canal || (tipo === "call" ? "resenha" : "geral")).replace(/[#]/g, "").slice(0, 24), elenco: tipo === "chat" ? [] : elenco, falas };
+  }).filter(c => c.falas.length);
+  if (cenas.length < 2) throw new Error("roteiro vazio");
+  return { titulo: String(ep.titulo || "Mais um dia no servidor").slice(0, 44), sinopse: String(ep.sinopse || "").slice(0, 160), elenco: el, cenas };
+}
+async function roteiro(fatos, hist, n) {
+  const p = promptRoteiro(fatos, hist, n);
+  for (const [nome, fn, ok] of [["Gemini", iaGemini, GKEY], ["Groq", iaGroq, QKEY]]) {
+    if (!ok) continue;
+    try { const ep = limpar(await fn(p)); log(`✍️ roteiro pela ${nome}: "${ep.titulo}"`); return ep; } catch (e) { log(`  ${nome} falhou: ${e.message}`); }
+  }
+  const ep = limpar(roteiroReserva(fatos)); log(`✍️ roteiro reserva: "${ep.titulo}"`); return ep;
+}
+
+// ---------------- 3) vozes ----------------
+const sh = (cmd, args) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] }).toString();
+function pcmParaWav(pcm, rate, arq) { const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); fs.writeFileSync(arq, Buffer.concat([h, pcm])); }
+let geminiTtsOk = !!GKEY;
+async function vozGemini(texto, voz, arq) {
+  for (const model of ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]) {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GKEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: texto }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voz } } } } }) }).catch(() => null);
+    if (r?.status === 429) { geminiTtsOk = false; throw new Error("cota do Gemini TTS acabou"); }
+    if (!r?.ok) continue;
+    const j = await r.json(); const p = j.candidates?.[0]?.content?.parts?.find(x => x.inlineData); if (!p) continue;
+    let buf = Buffer.from(p.inlineData.data, "base64"); const rate = Number(/rate=(\d+)/.exec(p.inlineData.mimeType || "")?.[1] || 24000);
+    if (buf.slice(0, 4).toString() === "RIFF") { fs.writeFileSync(arq + ".src.wav", buf); } else pcmParaWav(buf, rate, arq + ".src.wav");
+    return arq + ".src.wav";
+  }
+  throw new Error("Gemini TTS sem áudio");
+}
+function vozEdge(texto, v, arq) {
+  sh("edge-tts", ["--voice", v.voz, `--rate=${v.rate}`, `--pitch=${v.pitch}`, "--text", texto, "--write-media", arq + ".mp3"]);
+  return arq + ".mp3";
+}
+function vozFake(texto, arq) { const d = Math.max(.8, texto.length * .06); sh("ffmpeg", ["-y", "-loglevel", "error", "-f", "lavfi", "-i", `sine=f=420:d=${d}`, "-af", "volume=0.3,tremolo=f=7:d=0.9", arq + ".src.wav"]); return arq + ".src.wav"; }
+// vozes de cada personagem (Microsoft neural pt-BR: Antonio/Francisca/Thalita, com tom diferente pra cada um)
+const VOZ_DARK = { gemini: "Puck", voz: "pt-BR-AntonioNeural", rate: "+12%", pitch: "+28Hz" };
+const GEMINI_VOZES = { m: ["Charon", "Fenrir", "Orus", "Algenib", "Umbriel"], f: ["Kore", "Aoede", "Leda", "Despina", "Callirrhoe"] };
+function vozDe(nome, sexo, i) {
+  if (nome === "Dark") return VOZ_DARK;
+  const f = sexo === "f", passo = [-12, 6, -4, 14, 0][i % 5];
+  return { gemini: GEMINI_VOZES[f ? "f" : "m"][i % 5], voz: f ? (i % 2 ? "pt-BR-ThalitaMultilingualNeural" : "pt-BR-FranciscaNeural") : "pt-BR-AntonioNeural", rate: `${i % 2 ? "+" : "-"}${4 + i * 2}%`, pitch: `${passo >= 0 ? "+" : ""}${passo}Hz` };
+}
+async function falar(texto, quem, voz, arq) {
+  let src = null;
+  if (ENV.VOZ_FAKE === "1") src = vozFake(texto, arq);
+  // a voz de verdade do Dark (a mesma da call) é a do Gemini; os outros vão de Microsoft pra economizar a cota
+  if (!src && geminiTtsOk && quem === "Dark") src = await vozGemini(texto, voz.gemini, arq).catch(e => { log(`  voz Gemini: ${e.message}`); return null; });
+  if (!src) try { src = vozEdge(texto, voz, arq); } catch (e) { log(`  voz Microsoft: ${String(e.stderr || e.message).slice(0, 160)}`); }
+  if (!src && geminiTtsOk) src = await vozGemini(texto, voz.gemini, arq).catch(() => null);
+  if (!src) throw new Error("nenhuma voz funcionou");
+  // limpa: tira silêncio do começo/fim, normaliza volume, 24 kHz mono
+  sh("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-af", "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.08,areverse,loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", arq]);
+  const pcm = fs.readFileSync(arq).slice(44), n = pcm.length / 2, dur = n / 24000, env = [];
+  for (let f = 0; f * 800 < n; f++) { let s = 0, k = 0; for (let i = f * 800; i < Math.min(n, (f + 1) * 800); i++) { const v = pcm.readInt16LE(i * 2) / 32768; s += v * v; k++; } env.push(Math.sqrt(s / Math.max(1, k))); }
+  const m = Math.max(...env, 1e-6); return { dur, env: env.map(e => (e / m > .1 ? +Math.min(1, e / m * 1.6).toFixed(3) : 0)) };
+}
+
+// ---------------- 4) linha do tempo ----------------
+async function montar(ep, n) {
+  const sexo = Object.fromEntries(ep.elenco.map(e => [e.nome, e.voz])), idx = Object.fromEntries(ep.elenco.map((e, i) => [e.nome, i]));
+  const cenas = [{ tipo: "abertura", falas: [{ quem: "Dark", texto: `Episódio ${n}: ${ep.titulo}!`, emocao: "feliz" }], elenco: [] }, ...ep.cenas, { tipo: "fim", falas: [{ quem: "Dark", texto: rnd(["Amanhã tem mais, fui!", "É isso, galera. Amanhã tem mais!", "Valeu, rapaziada! Amanhã tem episódio novo!"]), emocao: "feliz" }], elenco: [] }];
+  let t = 0, k = 0;
+  for (const c of cenas) {
+    c.t0 = t; t += c.tipo === "abertura" ? 1.7 : c.tipo === "fim" ? .9 : .8;
+    for (const f of c.falas) {
+      const arq = path.join(OUT, `fala${String(k++).padStart(2, "0")}.wav`);
+      const { dur, env } = await falar(f.texto, f.quem, vozDe(f.quem, sexo[f.quem], idx[f.quem] ?? 0), arq);
+      Object.assign(f, { t0: +t.toFixed(3), t1: +(t + dur).toFixed(3), arq, env }); t += dur + (c.tipo === "chat" ? .35 : .3);
+    }
+    t += c.tipo === "fim" ? 2.2 : c.tipo === "abertura" ? .7 : .6; c.t1 = +t.toFixed(3);
+  }
+  log(`🎙️ ${k} falas, episódio com ${t.toFixed(1)} s`);
+  return { numero: n, titulo: ep.titulo, sinopse: ep.sinopse, cenas, total: +t.toFixed(3) };
+}
+
+// ---------------- 5) desenho + som ----------------
+async function renderizar(TL) {
+  fs.writeFileSync(path.join(OUT, "timeline.json"), JSON.stringify(TL));
+  sh("python3", [path.join(DIR, "trilha.py"), path.join(OUT, "timeline.json"), path.join(OUT, "audio.wav")]);
+  const { chromium } = require(ENV.PLAYWRIGHT_PATH || "playwright");
+  const b = await chromium.launch(ENV.CHROME ? { executablePath: ENV.CHROME } : {}); const p = await b.newPage({ viewport: { width: 1080, height: 1920 } });
+  const errs = []; p.on("pageerror", e => errs.push(e.message));
+  await p.goto("file://" + path.join(DIR, "motor.html")); await p.waitForFunction(() => window.PRONTO); await p.evaluate(() => window.FONTES.then(l => l.flat().length));
+  await p.evaluate(tl => carregar(tl), TL);
+  const FPS = 30, N = Math.ceil(TL.total * FPS), video = path.join(OUT, "video.mp4");
+  const ff = spawn("ffmpeg", ["-y", "-loglevel", "error", "-f", "image2pipe", "-c:v", "mjpeg", "-framerate", "30", "-i", "-", "-vf", "scale=720:1280:flags=lanczos", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p", video + ".tmp.mp4"]);
+  const fim = new Promise(r => ff.on("close", r));
+  for (let f = 0; f < N; f++) { const d = await p.evaluate(t => frame(t), f / FPS); if (!ff.stdin.write(Buffer.from(d.slice(23), "base64"))) await new Promise(r => ff.stdin.once("drain", r)); if (f % 300 === 0) log(`  quadro ${f}/${N}`); }
+  ff.stdin.end(); if (await fim !== 0) throw new Error("ffmpeg do vídeo falhou"); await b.close();
+  if (errs.length) throw new Error("erro no desenho: " + errs.join(" | "));
+  fs.renameSync(video + ".tmp.mp4", video);
+  // junta com o som e cabe no limite do Discord (10 MB)
+  const final = path.join(OUT, "episodio.mp4");
+  const junta = (vargs) => sh("ffmpeg", ["-y", "-loglevel", "error", "-i", video, "-i", path.join(OUT, "audio.wav"), "-map", "0:v", "-map", "1:a", ...vargs, "-c:a", "aac", "-b:a", "112k", "-shortest", "-movflags", "+faststart", final]);
+  junta(["-c:v", "copy"]);
+  if (fs.statSync(final).size > 9.4e6) { const kbps = Math.floor((9.0e6 * 8 / TL.total - 112e3) / 1000); log(`  grande demais, recomprimindo a ${kbps} kbps`); junta(["-c:v", "libx264", "-preset", "medium", "-b:v", kbps + "k", "-maxrate", kbps + "k", "-bufsize", kbps * 2 + "k", "-pix_fmt", "yuv420p"]); }
+  log(`🎬 episodio.mp4 pronto (${(fs.statSync(final).size / 1e6).toFixed(1)} MB)`);
+  return final;
+}
+
+// ---------------- 6) postar ----------------
+async function postar(arq, TL) {
+  let canal = ENV.CANAL_EPISODIOS;
+  if (!canal) {
+    const cs = await dc(`/guilds/${GUILD}/channels`); canal = cs.find(c => c.type === 0 && /epis[oó]dio/i.test(c.name))?.id;
+    if (!canal) { canal = (await dc(`/guilds/${GUILD}/channels`, { method: "POST", json: { name: "📺│episódios-do-dark", type: 0, topic: "Episódio novo do Dark todo dia às 19h 🕷️" } })).id; log("📺 criei o canal de episódios"); }
+  }
+  // espera dar 19h certinho (22:00 UTC) se chegou cedo
+  if (ENV.ESPERAR_19H === "1") { const alvo = new Date(); alvo.setUTCHours(22, 0, 0, 0); const falta = alvo - Date.now(); if (falta > 0 && falta < 50 * 60e3) { log(`⏳ esperando ${Math.round(falta / 60e3)} min pra dar 19h`); await sleep(falta); } }
+  const fd = new FormData();
+  fd.append("payload_json", JSON.stringify({ content: `📺 **DARK — Episódio ${TL.numero}: ${TL.titulo}**${TL.sinopse ? `\n${TL.sinopse}` : ""}\n-# episódio novo todo dia às 19h`, allowed_mentions: { parse: [] } }));
+  fd.append("files[0]", new Blob([fs.readFileSync(arq)], { type: "video/mp4" }), `dark-episodio-${TL.numero}.mp4`);
+  await dc(`/channels/${canal}/messages`, { method: "POST", body: fd });
+  log("✅ postado no Discord");
+}
+
+(async () => {
+  const hist = fs.existsSync(HIST) ? JSON.parse(fs.readFileSync(HIST, "utf8")) : [], n = hist.length + 1;
+  const fatos = await coletar().catch(e => { log("⚠️ não consegui ler o servidor:", e.message); return { msgs: [], nomes: [] }; });
+  const ep = ENV.ROTEIRO ? limpar(JSON.parse(fs.readFileSync(ENV.ROTEIRO, "utf8"))) : await roteiro(fatos, hist, n);
+  const TL = await montar(ep, n);
+  const arq = await renderizar(TL);
+  if (POSTAR) { await postar(arq, TL); hist.push({ n, data: new Date().toISOString().slice(0, 10), titulo: TL.titulo, sinopse: TL.sinopse }); fs.writeFileSync(HIST, JSON.stringify(hist, null, 1)); }
+  else log("🧪 modo teste: não postei no Discord");
+})().catch(e => { console.error("❌", e.stack || e.message); process.exit(1); });

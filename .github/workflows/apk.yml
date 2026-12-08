@@ -3,6 +3,7 @@ name: Gerar APK do Dark
 on:
   push:
     branches: [main]
+    paths-ignore: ['episodios/**', '.github/workflows/episodio.yml']
   workflow_dispatch:
 
 permissions:

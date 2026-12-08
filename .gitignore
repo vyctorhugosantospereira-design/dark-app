@@ -1,2 +1,5 @@
 node_modules/
 android/
+episodios/saida/
+episodios/node_modules/
+episodios/package*.json

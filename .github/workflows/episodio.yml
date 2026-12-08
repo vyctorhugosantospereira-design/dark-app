@@ -1,0 +1,59 @@
+name: Episódio do dia do Dark
+
+on:
+  schedule:
+    - cron: '30 21 * * *'   # 18:30 em Brasília: dá tempo de montar e posta às 19h
+  workflow_dispatch:
+    inputs:
+      teste:
+        description: 'Só gerar o vídeo (não posta no Discord)'
+        type: boolean
+        default: false
+  push:
+    branches: [episodio-teste]
+
+permissions:
+  contents: write
+
+concurrency: { group: episodio, cancel-in-progress: false }
+
+jobs:
+  episodio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Instalar ferramentas
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg > /dev/null
+          pip install -q edge-tts numpy
+          cd episodios && npm init -y > /dev/null && npm i -s playwright@1 && npx playwright install --with-deps chromium > /dev/null
+      - name: Fazer o episódio
+        working-directory: episodios
+        env:
+          DISCORD_TOKEN: ${{ secrets.DISCORD_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          CANAL_EPISODIOS: ${{ vars.CANAL_EPISODIOS }}
+          PLAYWRIGHT_PATH: ${{ github.workspace }}/episodios/node_modules/playwright
+          TESTE: ${{ (github.event_name == 'push' || inputs.teste) && '1' || '0' }}
+          ESPERAR_19H: ${{ github.event_name == 'schedule' && '1' || '0' }}
+        run: node episodio.js
+      - name: Guardar o histórico (e manter o agendamento vivo)
+        if: github.event_name != 'push' && !inputs.teste
+        run: |
+          git config user.name "Dark" && git config user.email "dark@users.noreply.github.com"
+          git add episodios/historico.json && git commit -m "📺 episódio do dia" && git push || echo "nada pra salvar"
+      - name: Publicar o vídeo de teste
+        if: always() && (github.event_name == 'push' || inputs.teste)
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view episodio-teste > /dev/null 2>&1 || gh release create episodio-teste --prerelease --title "Episódio de teste" --notes "vídeo de teste do episódio do Dark"
+          for f in episodios/saida/episodio.mp4 episodios/saida/timeline.json; do [ -f "$f" ] && gh release upload episodio-teste "$f" --clobber; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: episodio, path: episodios/saida/episodio.mp4, if-no-files-found: ignore, retention-days: 7 }
