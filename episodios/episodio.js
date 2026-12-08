@@ -37,7 +37,7 @@ async function coletar() {
         if (m.author.bot && m.author.id !== eu.id) continue;
         const resp = m.referenced_message?.author; const alvos = [...(resp && !resp.bot ? [resp.id] : []), ...(m.mentions || []).filter(u => !u.bot).map(u => u.id)].filter(id => id !== m.author.id);
         todas.push({ canal: c.name, uid: m.author.id, autor: m.author.id === eu.id ? "Dark" : (m.author.global_name || m.author.username), alvos: [...new Set(alvos)], falaComDark: !!(m.mentions || []).some(u => u.id === eu.id) || resp?.id === eu.id,
-          texto: m.content.replace(/<@!?(\d+)>/g, "@alguém").replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/https?:\/\/\S+/g, "[link]").slice(0, 220), em: Date.parse(m.timestamp) });
+          texto: m.content.normalize("NFKC").replace(/<@!?(\d+)>/g, "@alguém").replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/https?:\/\/\S+/g, "[link]").slice(0, 220), em: Date.parse(m.timestamp) });
       }
       if (lista.length < 100 || Date.parse(lista[lista.length - 1].timestamp) < semana) break;
       antes = `&before=${lista[lista.length - 1].id}`;
@@ -49,7 +49,7 @@ async function coletar() {
   const top = Object.entries(pontos).sort((a, b) => b[1] - a[1]).slice(0, 10), nomes = [], nomeDe = {};
   for (const [uid] of top) {
     const mem = await dc(`/guilds/${GUILD}/members/${uid}`).catch(() => null);
-    const nome = (mem?.nick || mem?.user?.global_name || mem?.user?.username || todas.find(m => m.uid === uid).autor).replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "alguém";
+    const nome = (mem?.nick || mem?.user?.global_name || mem?.user?.username || todas.find(m => m.uid === uid).autor).normalize("NFKC").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "alguém";
     nomes.push(nome); nomeDe[uid] = nome;
   }
   for (const m of todas) if (nomeDe[m.uid]) m.autor = nomeDe[m.uid];
@@ -76,7 +76,7 @@ REGRAS: humor leve de amigos; nada de humilhar alguém de verdade, nada de assun
 Responda SÓ com JSON neste formato:
 {"titulo":"até 40 caracteres","sinopse":"1 frase até 140 caracteres","elenco":[{"nome":"Nome","voz":"m ou f"}],
  "cenas":[{"tipo":"chat|call|aventura|coins|treta|noite","lugar":"cidade|floresta|praia|espaco|escola|festa|chuva (só pra aventura)","canal":"nome do canal (chat) ou da call","falas":[{"quem":"Dark ou nome do elenco","texto":"...","emocao":"neutro|feliz|rindo|bravo|susto|triste|piscando"}]}]}
-Use 4 a 6 cenas e 14 a 22 falas no total; elenco de 1 a 5 pessoas (sem contar o Dark); cada cena com no máximo 4 pessoas do elenco; "chat" é conversa no canal de texto, "call" é na call de voz, "coins" é sobre DarkCoins/loja, "treta" é alguém provocando o Dark e ele ficando bravo e depois fazendo as pazes, "noite" é o fim do dia. A última cena termina com o Dark fechando o episódio.`;
+Use 4 ou 5 cenas e 12 a 16 falas no total (no máximo 4 por cena), cada fala com no máximo 90 caracteres — o episódio tem que caber em 1 minuto; elenco de 1 a 5 pessoas (sem contar o Dark); cada cena com no máximo 4 pessoas do elenco; "chat" é conversa no canal de texto, "call" é na call de voz, "coins" é sobre DarkCoins/loja, "treta" é alguém provocando o Dark e ele ficando bravo e depois fazendo as pazes, "noite" é o fim do dia. A última cena termina com o Dark fechando o episódio.`;
 }
 function extraiJSON(txt) { const a = txt.indexOf("{"), b = txt.lastIndexOf("}"); return JSON.parse(txt.slice(a, b + 1)); }
 async function iaGemini(prompt) {
@@ -116,19 +116,21 @@ function roteiroReserva(fatos) {
   ];
   const ep = rnd(hist); ep.elenco = ns.map(n => ({ nome: n, voz: /a$|bia|gabi/i.test(n) ? "f" : "m" })); return ep;
 }
-const semAcento = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+const semAcento = x => String(x || "").normalize("NFKC").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
 function limpar(ep, reais = []) {
   if (reais.length) { const mapa = new Map(reais.map(n => [semAcento(n), n])); const acha = n => mapa.get(semAcento(n)) || reais.find(r => semAcento(r).startsWith(semAcento(n)) && semAcento(n).length >= 3);
     ep.elenco = (ep.elenco || []).map(e => ({ ...e, nome: acha(e?.nome) })).filter(e => e.nome);
     for (const c of ep.cenas || []) c.falas = (c.falas || []).map(f => /^dark$/i.test(String(f?.quem).trim()) ? f : { ...f, quem: acha(f?.quem) }).filter(f => f.quem); }
   const el = (Array.isArray(ep.elenco) ? ep.elenco : []).filter(e => e?.nome && !/^dark$/i.test(e.nome)).slice(0, 5).map(e => ({ nome: String(e.nome).slice(0, 16), voz: e.voz === "f" ? "f" : "m" }));
-  const nomes = new Set(el.map(e => e.nome));
-  const cenas = (ep.cenas || []).slice(0, 6).map(c => {
+  el.forEach(e => { e.nome = e.nome.normalize("NFKC"); }); const nomes = new Set(el.map(e => e.nome));
+  let total = 0;
+  const curta = x => { x = String(x).normalize("NFKC").replace(/\s+/g, " ").trim(); if (x.length <= 100) return x; const p = x.slice(0, 100); const k = Math.max(p.lastIndexOf(". "), p.lastIndexOf("! "), p.lastIndexOf("? ")); return k > 40 ? p.slice(0, k + 1) : p.replace(/\s+\S*$/, "") + "…"; };
+  const cenas = (ep.cenas || []).slice(0, 5).map(c => {
     const tipo = TIPOS.includes(c.tipo) ? c.tipo : "aventura";
-    let falas = (c.falas || []).filter(f => f && f.texto).slice(0, 7).map(f => {
-      let quem = /^dark$/i.test(String(f.quem).trim()) ? "Dark" : String(f.quem || "").trim().slice(0, 16);
+    let falas = (c.falas || []).filter(f => f && f.texto).slice(0, 4).filter(() => total++ < 16).map(f => {
+      let quem = /^dark$/i.test(String(f.quem).trim()) ? "Dark" : String(f.quem || "").normalize("NFKC").trim().slice(0, 16);
       if (quem !== "Dark" && !nomes.has(quem)) { if (el.length < 5 && quem) { el.push({ nome: quem, voz: "m" }); nomes.add(quem); } else quem = null; }
-      return quem && { quem, texto: String(f.texto).replace(/\s+/g, " ").trim().slice(0, 130), emocao: EMOS.includes(f.emocao) ? f.emocao : "neutro" };
+      return quem && { quem, texto: curta(f.texto), emocao: EMOS.includes(f.emocao) ? f.emocao : "neutro" };
     }).filter(Boolean);
     const elenco = [...new Set(falas.filter(f => f.quem !== "Dark").map(f => f.quem))].slice(0, 4);
     falas = falas.filter(f => f.quem === "Dark" || elenco.includes(f.quem));
@@ -147,7 +149,7 @@ async function roteiro(fatos, hist, n) {
 }
 
 // ---------------- 3) vozes ----------------
-const sh = (cmd, args) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"] }).toString();
+const sh = (cmd, args) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"], timeout: 120e3 }).toString();
 function pcmParaWav(pcm, rate, arq) { const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); fs.writeFileSync(arq, Buffer.concat([h, pcm])); }
 let geminiTtsOk = !!GKEY;
 async function vozGemini(texto, voz, arq) {
@@ -179,15 +181,21 @@ async function falar(texto, quem, voz, arq) {
   let src = null;
   if (ENV.VOZ_FAKE === "1") src = vozFake(texto, arq);
   // a voz de verdade do Dark (a mesma da call) é a do Gemini; os outros vão de Microsoft pra economizar a cota
-  if (!src && geminiTtsOk && quem === "Dark") src = await vozGemini(texto, voz.gemini, arq).catch(e => { log(`  voz Gemini: ${e.message}`); return null; });
-  if (!src) try { src = vozEdge(texto, voz, arq); } catch (e) { log(`  voz Microsoft: ${String(e.stderr || e.message).slice(0, 160)}`); }
-  if (!src && geminiTtsOk) src = await vozGemini(texto, voz.gemini, arq).catch(() => null);
+  let motor = ENV.VOZ_FAKE === "1" ? "teste" : "";
+  if (!src && geminiTtsOk && quem === "Dark") { src = await vozGemini(texto, voz.gemini, arq).catch(e => { log(`  voz Gemini: ${e.message}`); return null; }); if (src) motor = "gemini"; }
+  if (!src) try { src = vozEdge(texto, voz, arq); motor = "microsoft"; } catch (e) { log(`  voz Microsoft: ${String(e.stderr || e.message).slice(0, 160)}`); }
+  if (!src && geminiTtsOk) { src = await vozGemini(texto, voz.gemini, arq).catch(() => null); if (src) motor = "gemini"; }
   if (!src) throw new Error("nenhuma voz funcionou");
   // limpa: tira silêncio do começo/fim, normaliza volume, 24 kHz mono
-  sh("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-af", "silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.05,areverse,silenceremove=start_periods=1:start_threshold=-45dB:start_silence=0.08,areverse,loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", arq]);
-  const pcm = fs.readFileSync(arq).slice(44), n = pcm.length / 2, dur = n / 24000, env = [];
+  execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", arq], { stdio: ["ignore", "pipe", "pipe"], timeout: 60e3 });
+  // corta o silêncio do começo e do fim (aqui no código: o filtro do ffmpeg travava em fala longa)
+  let pcm = fs.readFileSync(arq); const ini = pcm.indexOf("data", 12) + 8; pcm = pcm.slice(ini);
+  const lim = 32768 * 10 ** (-42 / 20), amostras = pcm.length >> 1; let a = 0, z = amostras - 1;
+  while (a < amostras && Math.abs(pcm.readInt16LE(a * 2)) < lim) a++; while (z > a && Math.abs(pcm.readInt16LE(z * 2)) < lim) z--;
+  a = Math.max(0, a - 1200); z = Math.min(amostras - 1, z + 2400); pcm = pcm.slice(a * 2, (z + 1) * 2); pcmParaWav(pcm, 24000, arq);
+  const n = pcm.length / 2, dur = n / 24000, env = [];
   for (let f = 0; f * 800 < n; f++) { let s = 0, k = 0; for (let i = f * 800; i < Math.min(n, (f + 1) * 800); i++) { const v = pcm.readInt16LE(i * 2) / 32768; s += v * v; k++; } env.push(Math.sqrt(s / Math.max(1, k))); }
-  const m = Math.max(...env, 1e-6); return { dur, env: env.map(e => (e / m > .1 ? +Math.min(1, e / m * 1.6).toFixed(3) : 0)) };
+  const m = Math.max(...env, 1e-6); return { motor, dur, env: env.map(e => (e / m > .1 ? +Math.min(1, e / m * 1.6).toFixed(3) : 0)) };
 }
 
 // ---------------- 4) linha do tempo ----------------
@@ -199,8 +207,8 @@ async function montar(ep, n) {
     c.t0 = t; t += c.tipo === "abertura" ? 1.7 : c.tipo === "fim" ? .9 : .8;
     for (const f of c.falas) {
       const arq = path.join(OUT, `fala${String(k++).padStart(2, "0")}.wav`);
-      const { dur, env } = await falar(f.texto, f.quem, vozDe(f.quem, sexo[f.quem], idx[f.quem] ?? 0), arq);
-      Object.assign(f, { t0: +t.toFixed(3), t1: +(t + dur).toFixed(3), arq, env }); t += dur + (c.tipo === "chat" ? .35 : .3);
+      const { motor, dur, env } = await falar(f.texto, f.quem, vozDe(f.quem, sexo[f.quem], idx[f.quem] ?? 0), arq);
+      Object.assign(f, { t0: +t.toFixed(3), t1: +(t + dur).toFixed(3), arq, env, voz: motor }); t += dur + (c.tipo === "chat" ? .35 : .3);
     }
     t += c.tipo === "fim" ? 2.2 : c.tipo === "abertura" ? .7 : .6; c.t1 = +t.toFixed(3);
   }
