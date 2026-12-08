@@ -22,31 +22,43 @@ async function dc(rota, op = {}) {
 }
 const PRIVADO = /log|staff|admin|mod|notas|verific|regra|anunc|epis|ticket|denun|cargo|bem-vind|boas/i;
 async function coletar() {
-  if (!TOKEN) return { msgs: [], nomes: [] };
+  if (!TOKEN) return { msgs: [], nomes: [], interacoes: [] };
   const eu = await dc("/users/@me");
   const canais = (await dc(`/guilds/${GUILD}/channels`)).filter(c => c.type === 0 && !PRIVADO.test(c.name))
     .filter(c => !(c.permission_overwrites || []).some(o => o.id === GUILD && (BigInt(o.deny || 0) & (1n << 10n))))
     .sort((a, b) => (BigInt(b.last_message_id || 0) > BigInt(a.last_message_id || 0) ? 1 : -1)).slice(0, 10);
-  const desde = Date.now() - 24 * 3600e3, msgs = [];
+  const dia = Date.now() - 24 * 3600e3, semana = Date.now() - 7 * 24 * 3600e3, todas = [];
   for (const c of canais) {
-    const lista = await dc(`/channels/${c.id}/messages?limit=100`).catch(() => []);
-    for (const m of lista) {
-      if (Date.parse(m.timestamp) < desde || !m.content || m.content.startsWith("!")) continue;
-      if (m.author.bot && m.author.id !== eu.id) continue;
-      msgs.push({ canal: c.name, uid: m.author.id, autor: m.author.id === eu.id ? "Dark" : (m.author.global_name || m.author.username), texto: m.content.replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/https?:\/\/\S+/g, "[link]").slice(0, 220), em: Date.parse(m.timestamp) });
+    let antes = "";
+    for (let pag = 0; pag < 3; pag++) { // até 300 mensagens por canal (pra pegar a semana)
+      const lista = await dc(`/channels/${c.id}/messages?limit=100${antes}`).catch(() => []);
+      for (const m of lista) {
+        if (Date.parse(m.timestamp) < semana || !m.content || m.content.startsWith("!")) continue;
+        if (m.author.bot && m.author.id !== eu.id) continue;
+        const resp = m.referenced_message?.author; const alvos = [...(resp && !resp.bot ? [resp.id] : []), ...(m.mentions || []).filter(u => !u.bot).map(u => u.id)].filter(id => id !== m.author.id);
+        todas.push({ canal: c.name, uid: m.author.id, autor: m.author.id === eu.id ? "Dark" : (m.author.global_name || m.author.username), alvos: [...new Set(alvos)], falaComDark: !!(m.mentions || []).some(u => u.id === eu.id) || resp?.id === eu.id,
+          texto: m.content.replace(/<@!?(\d+)>/g, "@alguém").replace(/<a?:(\w+):\d+>/g, ":$1:").replace(/https?:\/\/\S+/g, "[link]").slice(0, 220), em: Date.parse(m.timestamp) });
+      }
+      if (lista.length < 100 || Date.parse(lista[lista.length - 1].timestamp) < semana) break;
+      antes = `&before=${lista[lista.length - 1].id}`;
     }
   }
-  msgs.sort((a, b) => a.em - b.em);
-  // apelido no servidor de quem mais falou
-  const conta = {}; for (const m of msgs) if (m.autor !== "Dark") conta[m.uid] = (conta[m.uid] || 0) + 1;
-  const top = Object.entries(conta).sort((a, b) => b[1] - a[1]).slice(0, 12), nomes = [];
+  todas.sort((a, b) => a.em - b.em);
+  // quem mais conversa (24h pesa mais que a semana) e com quem interage
+  const pontos = {}; for (const m of todas) if (m.autor !== "Dark") pontos[m.uid] = (pontos[m.uid] || 0) + (m.em >= dia ? 3 : 1) + (m.alvos.length ? 1 : 0) + (m.falaComDark ? 1 : 0);
+  const top = Object.entries(pontos).sort((a, b) => b[1] - a[1]).slice(0, 10), nomes = [], nomeDe = {};
   for (const [uid] of top) {
     const mem = await dc(`/guilds/${GUILD}/members/${uid}`).catch(() => null);
-    const nome = (mem?.nick || mem?.user?.global_name || mem?.user?.username || msgs.find(m => m.uid === uid).autor).replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "alguém";
-    nomes.push(nome); for (const m of msgs) if (m.uid === uid) m.autor = nome;
+    const nome = (mem?.nick || mem?.user?.global_name || mem?.user?.username || todas.find(m => m.uid === uid).autor).replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 16) || "alguém";
+    nomes.push(nome); nomeDe[uid] = nome;
   }
-  log(`📥 ${msgs.length} mensagens de ${canais.length} canais, ${nomes.length} pessoas`);
-  return { msgs, nomes };
+  for (const m of todas) if (nomeDe[m.uid]) m.autor = nomeDe[m.uid];
+  // pares que mais interagem (responder/marcar)
+  const par = {}; for (const m of todas) for (const a of m.alvos) if (nomeDe[m.uid] && nomeDe[a]) { const k = [nomeDe[m.uid], nomeDe[a]].sort().join(" e "); par[k] = (par[k] || 0) + 1; }
+  const interacoes = Object.entries(par).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([k, n]) => `${k} (${n}x)`);
+  const doDia = todas.filter(m => m.em >= dia), msgs = doDia.length >= 12 ? doDia : todas.slice(-160);
+  log(`📥 ${doDia.length} mensagens hoje (${todas.length} na semana) em ${canais.length} canais • galera: ${nomes.join(", ")}`);
+  return { msgs, nomes, interacoes, hoje: doDia.length };
 }
 
 // ---------------- 2) roteiro ----------------
@@ -56,10 +68,10 @@ function promptRoteiro(fatos, hist, n) {
   const amostra = fatos.msgs.slice(-160).map(m => `[#${m.canal}] ${m.autor}: ${m.texto}`).join("\n").slice(-9000);
   return `Você escreve o EPISÓDIO ${n} de um desenho animado curto (45 a 70 segundos) que passa todo dia num servidor de Discord de amigos brasileiros.
 PROTAGONISTA: "Dark", o bot do servidor — uma aranhinha roxa fofa, zoeira, esperta, amiga de todo mundo, fala gíria brasileira (mano, kkkk, tlgd, rei). Ele zoa de leve, mas é do bem e sempre termina em paz. O criador dele é o Vyctor (Hygor), e o Dark defende ele.
-${fatos.msgs.length >= 12 ? `O QUE ROLOU NO SERVIDOR NAS ÚLTIMAS 24H (use como base, exagerando de forma engraçada):
-${amostra}
-Pessoas que mais falaram: ${fatos.nomes.join(", ")}.
-MISTURE: parte do episódio sobre coisas que realmente rolaram (com os nomes reais), parte uma aventura inventada do Dark com essa galera.` : `Hoje o servidor ficou quieto: invente uma aventura engraçada do Dark${fatos.nomes.length ? ` com a galera (${fatos.nomes.join(", ")})` : " com amigos inventados"}.`}
+${fatos.nomes.length ? `ELENCO: SÓ pessoas reais do servidor, desta lista (escreva o nome exatamente assim): ${fatos.nomes.join(", ")}. Prefira quem mais conversa e quem interage entre si${fatos.interacoes?.length ? ` — quem mais se fala: ${fatos.interacoes.join("; ")}` : ""}. Cada um fala do jeito que fala no chat.
+${fatos.msgs.length ? `O QUE ROLOU NO SERVIDOR ${fatos.hoje >= 12 ? "NAS ÚLTIMAS 24H" : "NOS ÚLTIMOS DIAS"} (use como base, exagerando de forma engraçada):
+${amostra}` : ""}
+MISTURE: parte do episódio sobre coisas que realmente rolaram (com quem participou), parte uma aventura inventada do Dark com essa mesma galera.` : `Invente uma aventura engraçada do Dark com amigos inventados.`}
 REGRAS: humor leve de amigos; nada de humilhar alguém de verdade, nada de assunto sério/sensível (saúde, dinheiro, família, crime, política, sexo, religião), nada de palavrão pesado, não invente fato grave sobre pessoa real. Falas curtas e naturais, como gente falando (máx 110 caracteres). Episódios anteriores (não repita a mesma história): ${hist.slice(-7).map(h => h.titulo).join(" | ") || "nenhum"}.
 Responda SÓ com JSON neste formato:
 {"titulo":"até 40 caracteres","sinopse":"1 frase até 140 caracteres","elenco":[{"nome":"Nome","voz":"m ou f"}],
@@ -104,16 +116,20 @@ function roteiroReserva(fatos) {
   ];
   const ep = rnd(hist); ep.elenco = ns.map(n => ({ nome: n, voz: /a$|bia|gabi/i.test(n) ? "f" : "m" })); return ep;
 }
-function limpar(ep) {
+const semAcento = x => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function limpar(ep, reais = []) {
+  if (reais.length) { const mapa = new Map(reais.map(n => [semAcento(n), n])); const acha = n => mapa.get(semAcento(n)) || reais.find(r => semAcento(r).startsWith(semAcento(n)) && semAcento(n).length >= 3);
+    ep.elenco = (ep.elenco || []).map(e => ({ ...e, nome: acha(e?.nome) })).filter(e => e.nome);
+    for (const c of ep.cenas || []) c.falas = (c.falas || []).map(f => /^dark$/i.test(String(f?.quem).trim()) ? f : { ...f, quem: acha(f?.quem) }).filter(f => f.quem); }
   const el = (Array.isArray(ep.elenco) ? ep.elenco : []).filter(e => e?.nome && !/^dark$/i.test(e.nome)).slice(0, 5).map(e => ({ nome: String(e.nome).slice(0, 16), voz: e.voz === "f" ? "f" : "m" }));
   const nomes = new Set(el.map(e => e.nome));
   const cenas = (ep.cenas || []).slice(0, 6).map(c => {
     const tipo = TIPOS.includes(c.tipo) ? c.tipo : "aventura";
     let falas = (c.falas || []).filter(f => f && f.texto).slice(0, 7).map(f => {
       let quem = /^dark$/i.test(String(f.quem).trim()) ? "Dark" : String(f.quem || "").trim().slice(0, 16);
-      if (quem !== "Dark" && !nomes.has(quem)) { if (el.length < 5 && quem) { el.push({ nome: quem, voz: "m" }); nomes.add(quem); } else quem = "Dark"; }
-      return { quem, texto: String(f.texto).replace(/\s+/g, " ").trim().slice(0, 130), emocao: EMOS.includes(f.emocao) ? f.emocao : "neutro" };
-    });
+      if (quem !== "Dark" && !nomes.has(quem)) { if (el.length < 5 && quem) { el.push({ nome: quem, voz: "m" }); nomes.add(quem); } else quem = null; }
+      return quem && { quem, texto: String(f.texto).replace(/\s+/g, " ").trim().slice(0, 130), emocao: EMOS.includes(f.emocao) ? f.emocao : "neutro" };
+    }).filter(Boolean);
     const elenco = [...new Set(falas.filter(f => f.quem !== "Dark").map(f => f.quem))].slice(0, 4);
     falas = falas.filter(f => f.quem === "Dark" || elenco.includes(f.quem));
     return { tipo, lugar: LUGARES.includes(c.lugar) ? c.lugar : rnd(LUGARES.filter(l => l !== "festa")), canal: String(c.canal || (tipo === "call" ? "resenha" : "geral")).replace(/[#]/g, "").slice(0, 24), elenco: tipo === "chat" ? [] : elenco, falas };
@@ -125,9 +141,9 @@ async function roteiro(fatos, hist, n) {
   const p = promptRoteiro(fatos, hist, n);
   for (const [nome, fn, ok] of [["Gemini", iaGemini, GKEY], ["Groq", iaGroq, QKEY]]) {
     if (!ok) continue;
-    try { const ep = limpar(await fn(p)); log(`✍️ roteiro pela ${nome}: "${ep.titulo}"`); return ep; } catch (e) { log(`  ${nome} falhou: ${e.message}`); }
+    try { const ep = limpar(await fn(p), fatos.nomes); log(`✍️ roteiro pela ${nome}: "${ep.titulo}"`); return ep; } catch (e) { log(`  ${nome} falhou: ${e.message}`); }
   }
-  const ep = limpar(roteiroReserva(fatos)); log(`✍️ roteiro reserva: "${ep.titulo}"`); return ep;
+  const ep = limpar(roteiroReserva(fatos), fatos.nomes); log(`✍️ roteiro reserva: "${ep.titulo}"`); return ep;
 }
 
 // ---------------- 3) vozes ----------------
@@ -189,7 +205,8 @@ async function montar(ep, n) {
     t += c.tipo === "fim" ? 2.2 : c.tipo === "abertura" ? .7 : .6; c.t1 = +t.toFixed(3);
   }
   log(`🎙️ ${k} falas, episódio com ${t.toFixed(1)} s`);
-  return { numero: n, titulo: ep.titulo, sinopse: ep.sinopse, cenas, total: +t.toFixed(3) };
+  const PAL = ["#f59e0b", "#34d399", "#60a5fa", "#f472b6", "#a3e635", "#fb7185", "#38bdf8", "#facc15"];
+  return { numero: n, titulo: ep.titulo, sinopse: ep.sinopse, cenas, total: +t.toFixed(3), cores: Object.fromEntries(ep.elenco.map((e, i) => [e.nome, PAL[i % PAL.length]])) };
 }
 
 // ---------------- 5) desenho + som ----------------
@@ -235,8 +252,9 @@ async function postar(arq, TL) {
 
 (async () => {
   const hist = fs.existsSync(HIST) ? JSON.parse(fs.readFileSync(HIST, "utf8")) : [], n = hist.length + 1;
-  const fatos = await coletar().catch(e => { log("⚠️ não consegui ler o servidor:", e.message); return { msgs: [], nomes: [] }; });
-  const ep = ENV.ROTEIRO ? limpar(JSON.parse(fs.readFileSync(ENV.ROTEIRO, "utf8"))) : await roteiro(fatos, hist, n);
+  const fatos = await coletar().catch(e => { log("⚠️ não consegui ler o servidor:", e.message); return { msgs: [], nomes: [], interacoes: [] }; });
+  if (ENV.NOMES_TESTE) fatos.nomes = ENV.NOMES_TESTE.split(",");
+  const ep = ENV.ROTEIRO ? limpar(JSON.parse(fs.readFileSync(ENV.ROTEIRO, "utf8")), fatos.nomes) : await roteiro(fatos, hist, n);
   const TL = await montar(ep, n);
   const arq = await renderizar(TL);
   if (POSTAR) { await postar(arq, TL); hist.push({ n, data: new Date().toISOString().slice(0, 10), titulo: TL.titulo, sinopse: TL.sinopse }); fs.writeFileSync(HIST, JSON.stringify(hist, null, 1)); }
