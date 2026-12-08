@@ -152,10 +152,15 @@ async function roteiro(fatos, hist, n) {
 const sh = (cmd, args) => execFileSync(cmd, args, { stdio: ["ignore", "pipe", "pipe"], timeout: 120e3 }).toString();
 function pcmParaWav(pcm, rate, arq) { const h = Buffer.alloc(44); h.write("RIFF", 0); h.writeUInt32LE(36 + pcm.length, 4); h.write("WAVEfmt ", 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(rate, 24); h.writeUInt32LE(rate * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write("data", 36); h.writeUInt32LE(pcm.length, 40); fs.writeFileSync(arq, Buffer.concat([h, pcm])); }
 let geminiTtsOk = !!GKEY;
-async function vozGemini(texto, voz, arq) {
+async function vozGemini(texto, voz, arq, tentativa = 0) {
   for (const model of ["gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts", "gemini-2.5-flash-preview-tts"]) {
     const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${GKEY}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: texto }] }], generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: voz } } } } }) }).catch(() => null);
-    if (r?.status === 429) { geminiTtsOk = false; throw new Error("cota do Gemini TTS acabou"); }
+    if (r?.status === 429) {
+      // cota por minuto: espera o tempo que o Google pede e tenta de novo; cota do dia: desiste
+      const e = await r.json().catch(() => ({})), txt = JSON.stringify(e), espera = Number(/"retryDelay":"(\d+)/.exec(txt)?.[1] || 30);
+      if (/PerDay|per day|daily/i.test(txt) || (tentativa || 0) >= 4 || espera > 75) { geminiTtsOk = false; throw new Error("cota do Gemini TTS acabou"); }
+      log(`  ⏳ cota do Gemini por minuto: esperando ${espera}s`); await sleep((espera + 2) * 1000); return vozGemini(texto, voz, arq, (tentativa || 0) + 1);
+    }
     if (!r?.ok) continue;
     const j = await r.json(); const p = j.candidates?.[0]?.content?.parts?.find(x => x.inlineData); if (!p) continue;
     let buf = Buffer.from(p.inlineData.data, "base64"); const rate = Number(/rate=(\d+)/.exec(p.inlineData.mimeType || "")?.[1] || 24000);
@@ -177,14 +182,14 @@ function vozDe(nome, sexo, i) {
   const f = sexo === "f", passo = [-12, 6, -4, 14, 0][i % 5];
   return { gemini: GEMINI_VOZES[f ? "f" : "m"][i % 5], voz: f ? (i % 2 ? "pt-BR-ThalitaMultilingualNeural" : "pt-BR-FranciscaNeural") : "pt-BR-AntonioNeural", rate: `${i % 2 ? "+" : "-"}${4 + i * 2}%`, pitch: `${passo >= 0 ? "+" : ""}${passo}Hz` };
 }
-async function falar(texto, quem, voz, arq) {
+async function falar(texto, quem, voz, arq, soMicrosoft = false) {
   let src = null;
   if (ENV.VOZ_FAKE === "1") src = vozFake(texto, arq);
   // a voz de verdade do Dark (a mesma da call) é a do Gemini; os outros vão de Microsoft pra economizar a cota
   let motor = ENV.VOZ_FAKE === "1" ? "teste" : "";
-  if (!src && geminiTtsOk && quem === "Dark") { src = await vozGemini(texto, voz.gemini, arq).catch(e => { log(`  voz Gemini: ${e.message}`); return null; }); if (src) motor = "gemini"; }
+  if (!src && !soMicrosoft && geminiTtsOk && quem === "Dark") { src = await vozGemini(texto, voz.gemini, arq).catch(e => { log(`  voz Gemini: ${e.message}`); return null; }); if (src) motor = "gemini"; }
   if (!src) try { src = vozEdge(texto, voz, arq); motor = "microsoft"; } catch (e) { log(`  voz Microsoft: ${String(e.stderr || e.message).slice(0, 160)}`); }
-  if (!src && geminiTtsOk) { src = await vozGemini(texto, voz.gemini, arq).catch(() => null); if (src) motor = "gemini"; }
+  if (!src && !soMicrosoft && geminiTtsOk) { src = await vozGemini(texto, voz.gemini, arq).catch(() => null); if (src) motor = "gemini"; }
   if (!src) throw new Error("nenhuma voz funcionou");
   // limpa: tira silêncio do começo/fim, normaliza volume, 24 kHz mono
   execFileSync("ffmpeg", ["-y", "-loglevel", "error", "-i", src, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", arq], { stdio: ["ignore", "pipe", "pipe"], timeout: 60e3 });
@@ -202,14 +207,23 @@ async function falar(texto, quem, voz, arq) {
 async function montar(ep, n) {
   const sexo = Object.fromEntries(ep.elenco.map(e => [e.nome, e.voz])), idx = Object.fromEntries(ep.elenco.map((e, i) => [e.nome, i]));
   const cenas = [{ tipo: "abertura", falas: [{ quem: "Dark", texto: `Episódio ${n}: ${ep.titulo}!`, emocao: "feliz" }], elenco: [] }, ...ep.cenas, { tipo: "fim", falas: [{ quem: "Dark", texto: rnd(["Amanhã tem mais, fui!", "É isso, galera. Amanhã tem mais!", "Valeu, rapaziada! Amanhã tem episódio novo!"]), emocao: "feliz" }], elenco: [] }];
-  let t = 0, k = 0;
+  // 1) gera todas as vozes
+  let k = 0; const todas = [];
+  for (const c of cenas) for (const f of c.falas) {
+    f.arq = path.join(OUT, `fala${String(k++).padStart(2, "0")}.wav`); f.vz = vozDe(f.quem, sexo[f.quem], idx[f.quem] ?? 0);
+    Object.assign(f, await falar(f.texto, f.quem, f.vz, f.arq)); todas.push(f);
+  }
+  // 2) o Dark com a mesma voz o episódio todo: se o Gemini não deu conta de todas as falas dele, refaz todas na Microsoft
+  const doDark = todas.filter(f => f.quem === "Dark");
+  if (doDark.some(f => f.motor === "gemini") && doDark.some(f => f.motor !== "gemini")) {
+    log("  🔁 a cota do Gemini acabou no meio: refazendo todas as falas do Dark com a mesma voz");
+    for (const f of doDark) Object.assign(f, await falar(f.texto, f.quem, f.vz, f.arq, true));
+  }
+  // 3) tempos
+  let t = 0;
   for (const c of cenas) {
     c.t0 = t; t += c.tipo === "abertura" ? 1.7 : c.tipo === "fim" ? .9 : .8;
-    for (const f of c.falas) {
-      const arq = path.join(OUT, `fala${String(k++).padStart(2, "0")}.wav`);
-      const { motor, dur, env } = await falar(f.texto, f.quem, vozDe(f.quem, sexo[f.quem], idx[f.quem] ?? 0), arq);
-      Object.assign(f, { t0: +t.toFixed(3), t1: +(t + dur).toFixed(3), arq, env, voz: motor }); t += dur + (c.tipo === "chat" ? .35 : .3);
-    }
+    for (const f of c.falas) { Object.assign(f, { t0: +t.toFixed(3), t1: +(t + f.dur).toFixed(3), voz: f.motor }); delete f.vz; t += f.dur + (c.tipo === "chat" ? .35 : .3); }
     t += c.tipo === "fim" ? 2.2 : c.tipo === "abertura" ? .7 : .6; c.t1 = +t.toFixed(3);
   }
   log(`🎙️ ${k} falas, episódio com ${t.toFixed(1)} s`);
