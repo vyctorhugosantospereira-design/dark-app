@@ -61,6 +61,7 @@ export class Mesa {
       const cid = crypto.randomUUID();
       this.ctx.acceptWebSocket(srv, ["site", `c:${cid}`]);
       srv.serializeAttachment({ cid, tok, tela });
+      try { srv.send(JSON.stringify({ ev: "eu", d: { cid } })); } catch (_) {}
       const b = this.bot(); if (b) try { b.send(JSON.stringify({ t: "auth", cid, tok, tela })); } catch (_) {}
       else srv.send(JSON.stringify({ ev: "offline" }));
       return new Response(null, { status: 101, webSocket: cli });
@@ -89,11 +90,25 @@ export class Mesa {
         for (const cid of [].concat(m.cid || [])) for (const s of this.ctx.getWebSockets(`c:${cid}`)) try { s.send(JSON.stringify({ ev: m.ev, d: m.d })); } catch (_) {}
         return;
       }
+      if (m.t === "quem") { // o bot confirmou quem é essa aba (nome, foto e servidor) → libera transmitir/assistir
+        for (const w of this.ctx.getWebSockets(`c:${m.cid}`)) { const a = w.deserializeAttachment() || {}; w.serializeAttachment({ ...a, nome: String(m.nome || "").slice(0, 40), av: m.av || null, gid: String(m.gid || "") }); try { w.send(JSON.stringify({ ev: "tx", d: this.transmissoes(String(m.gid || "")) })); } catch (_) {} }
+        return;
+      }
       if (m.t === "fechar") { for (const s of this.ctx.getWebSockets(`c:${m.cid}`)) try { s.close(4001, m.motivo || "tchau"); } catch (_) {} return; }
       return;
     }
     // navegador → "ping" e "tela" (em qual jogo a pessoa tá, pro painel de quem tá online); o resto é pela API
     if (m.t === "ping") try { ws.send(JSON.stringify({ ev: "pong" })); } catch (_) {}
+    if (m.t === "tx_inicia" || m.t === "tx_para") {
+      const a = ws.deserializeAttachment() || {}; if (!a.nome || !a.gid) return; // só quem o bot já confirmou
+      ws.serializeAttachment({ ...a, tx: m.t === "tx_inicia" }); this.avisaTx(a.gid); return;
+    }
+    if (m.t === "rtc" && typeof m.para === "string") { // oferta/resposta/ICE entre quem transmite e quem assiste (mesmo servidor)
+      const a = ws.deserializeAttachment() || {}; if (!a.nome || !a.gid) return;
+      const txt = JSON.stringify(m.d ?? null); if (txt.length > 60000) return;
+      for (const w of this.ctx.getWebSockets(`c:${m.para}`)) { const b = w.deserializeAttachment() || {}; if (b.gid !== a.gid) continue; try { w.send(`{"ev":"rtc","d":{"de":${JSON.stringify(a.cid)},"nome":${JSON.stringify(a.nome)},"d":${txt}}}`); } catch (_) {} }
+      return;
+    }
     if (m.t === "tela" && typeof m.tela === "string") {
       const a = ws.deserializeAttachment() || {}; const tela = m.tela.slice(0, 20); ws.serializeAttachment({ ...a, tela });
       const b = this.bot(); if (b && a.cid) try { b.send(JSON.stringify({ t: "tela", cid: a.cid, tela })); } catch (_) {}
@@ -101,8 +116,11 @@ export class Mesa {
   }
   async webSocketClose(ws) {
     const tags = this.ctx.getTags(ws);
+    if (tags.includes("site")) { const a0 = ws.deserializeAttachment(); if (a0?.tx) { ws.serializeAttachment({ ...a0, tx: false }); this.avisaTx(a0.gid); } }
     if (tags.includes("site")) { const a = ws.deserializeAttachment(); const b = this.bot(); if (b && a?.cid) try { b.send(JSON.stringify({ t: "saiu", cid: a.cid })); } catch (_) {} }
     if (tags.includes("bot")) for (const s of this.ctx.getWebSockets("site")) try { s.send(JSON.stringify({ ev: "offline" })); } catch (_) {}
   }
   async webSocketError(ws) { return this.webSocketClose(ws); }
+  transmissoes(gid) { const l = []; for (const w of this.ctx.getWebSockets("site")) { const a = w.deserializeAttachment() || {}; if (a.tx && a.gid === gid && w.readyState !== 3) l.push({ cid: a.cid, nome: a.nome, av: a.av }); } return l; }
+  avisaTx(gid) { const d = JSON.stringify({ ev: "tx", d: this.transmissoes(gid) }); for (const w of this.ctx.getWebSockets("site")) { const a = w.deserializeAttachment() || {}; if (a.gid === gid) try { w.send(d); } catch (_) {} } }
 }
