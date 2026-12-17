@@ -1,0 +1,16 @@
+name = "cassino-do-dark"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+workers_dev = true
+
+[vars]
+# impressão digital da chave do bot (a chave mesmo fica só no bot, na Square)
+BOT_KEY_HASH = "41432d20b83ff6f3216c401885524e3382cc48ca63848407dc18bfadad4ed88e"
+
+[[durable_objects.bindings]]
+name = "MESA"
+class_name = "Mesa"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Mesa"]
