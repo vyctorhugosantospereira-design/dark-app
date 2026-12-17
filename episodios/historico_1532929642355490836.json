@@ -46,5 +46,11 @@
   "data": "2026-12-17",
   "titulo": "O Caos da Pipoca Infinita",
   "sinopse": "Dark tenta testar um novo comando de pipoca criado pelo Vyctor, mas um bug faz o chat transbordar!"
+ },
+ {
+  "n": 9,
+  "data": "2026-12-17",
+  "titulo": "A Troca dos Cargos Malucos",
+  "sinopse": "Um bug no servidor troca o cargo de todo mundo e o Dark corre para arrumar a bagunça antes do Vyctor notar."
  }
 ]
