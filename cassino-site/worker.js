@@ -41,7 +41,7 @@ export class Mesa {
       const [cli, srv] = Object.values(new WebSocketPair());
       this.ctx.acceptWebSocket(srv, ["bot"]);
       // avisa o bot de quem já tá com o site aberto (ele perdeu a conta se reiniciou)
-      setTimeout(() => { for (const ws of this.ctx.getWebSockets("site")) { const a = ws.deserializeAttachment(); if (a?.cid) try { srv.send(JSON.stringify({ t: "auth", cid: a.cid, tok: a.tok })); } catch (_) {} } }, 50);
+      setTimeout(() => { for (const ws of this.ctx.getWebSockets("site")) { const a = ws.deserializeAttachment(); if (a?.cid) try { srv.send(JSON.stringify({ t: "auth", cid: a.cid, tok: a.tok, tela: a.tela })); } catch (_) {} } }, 50);
       return new Response(null, { status: 101, webSocket: cli });
     }
     // ---- página ----
@@ -56,12 +56,12 @@ export class Mesa {
     // ---- ao vivo (WebSocket do navegador) ----
     if (p === "/api/ao-vivo") {
       if (req.headers.get("Upgrade") !== "websocket") return json({ erro: "só websocket" }, 426);
-      const tok = u.searchParams.get("t") || "";
+      const tok = u.searchParams.get("t") || "", tela = (u.searchParams.get("tela") || "menu").slice(0, 20);
       const [cli, srv] = Object.values(new WebSocketPair());
       const cid = crypto.randomUUID();
       this.ctx.acceptWebSocket(srv, ["site", `c:${cid}`]);
-      srv.serializeAttachment({ cid, tok });
-      const b = this.bot(); if (b) try { b.send(JSON.stringify({ t: "auth", cid, tok })); } catch (_) {}
+      srv.serializeAttachment({ cid, tok, tela });
+      const b = this.bot(); if (b) try { b.send(JSON.stringify({ t: "auth", cid, tok, tela })); } catch (_) {}
       else srv.send(JSON.stringify({ ev: "offline" }));
       return new Response(null, { status: 101, webSocket: cli });
     }
@@ -92,8 +92,12 @@ export class Mesa {
       if (m.t === "fechar") { for (const s of this.ctx.getWebSockets(`c:${m.cid}`)) try { s.close(4001, m.motivo || "tchau"); } catch (_) {} return; }
       return;
     }
-    // navegador → só "ping" (o resto é pela API)
+    // navegador → "ping" e "tela" (em qual jogo a pessoa tá, pro painel de quem tá online); o resto é pela API
     if (m.t === "ping") try { ws.send(JSON.stringify({ ev: "pong" })); } catch (_) {}
+    if (m.t === "tela" && typeof m.tela === "string") {
+      const a = ws.deserializeAttachment() || {}; const tela = m.tela.slice(0, 20); ws.serializeAttachment({ ...a, tela });
+      const b = this.bot(); if (b && a.cid) try { b.send(JSON.stringify({ t: "tela", cid: a.cid, tela })); } catch (_) {}
+    }
   }
   async webSocketClose(ws) {
     const tags = this.ctx.getTags(ws);
