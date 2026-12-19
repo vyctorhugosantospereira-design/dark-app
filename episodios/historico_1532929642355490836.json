@@ -52,5 +52,11 @@
   "data": "2026-12-17",
   "titulo": "A Troca dos Cargos Malucos",
   "sinopse": "Um bug no servidor troca o cargo de todo mundo e o Dark corre para arrumar a bagunça antes do Vyctor notar."
+ },
+ {
+  "n": 10,
+  "data": "2026-12-19",
+  "titulo": "O Desafio do Modificador de Voz",
+  "sinopse": "Dark usa um modificador de voz na call e confunde todo mundo até revelar o truque no final!"
  }
 ]
