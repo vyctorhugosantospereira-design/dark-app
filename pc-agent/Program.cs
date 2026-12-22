@@ -1,4 +1,4 @@
-// DarkPC — deixa o Dark desligar / reiniciar / suspender / bloquear este PC.
+// DarkPC — app do Dark pro PC (janela com as mesmas telas do celular, ícone perto do relógio, Ctrl+Alt+D) + deixa o Dark desligar / reiniciar / suspender / bloquear este PC.
 // Escuta as ordens pela ponte criptografada (ntfy.sh + AES-256-GCM, mesma do app do Dark) e avisa a cada minuto que está ligado
 // (com o endereço da placa de rede, pro celular conseguir LIGAR o PC por Wake-on-LAN).
 // 1ª vez: copie o código que o Dark mandou no "!pc" e abra o DarkPC.exe — ele se instala e passa a iniciar com o Windows.
@@ -7,8 +7,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -509,8 +511,116 @@ namespace DarkPC
             }
         }
 
+        // ---------- 🖥️ APP NO PC: as telas ficam dentro do .exe e são servidas só pra este computador (127.0.0.1) ----------
+        const int PORTA = 47821; // fixa: é nela que o navegador guarda o código do app
+        static string Tipo(string n) => n.EndsWith(".html") ? "text/html; charset=utf-8" : "text/javascript; charset=utf-8";
+        static byte[] Recurso(string nome) { using var r = typeof(Program).Assembly.GetManifestResourceStream("www/" + nome); if (r == null) return null; using var m = new MemoryStream(); r.CopyTo(m); return m.ToArray(); }
+        static bool Servir()
+        {
+            var l = new TcpListener(IPAddress.Loopback, PORTA);
+            try { l.Start(); } catch (Exception e) { Log("app: porta ocupada " + e.Message); return false; }
+            var t = new Thread(() => { while (true) { TcpClient c; try { c = l.AcceptTcpClient(); } catch { Thread.Sleep(200); continue; } ThreadPool.QueueUserWorkItem(_ => Atende(c)); } }) { IsBackground = true };
+            t.Start(); return true;
+        }
+        static void Atende(TcpClient c)
+        {
+            try
+            {
+                using (c)
+                {
+                    c.ReceiveTimeout = c.SendTimeout = 5000; using var s = c.GetStream(); using var rd = new StreamReader(s, Encoding.ASCII, false, 4096, true);
+                    var linha = rd.ReadLine() ?? ""; string h, host = ""; int n = 0;
+                    while (!string.IsNullOrEmpty(h = rd.ReadLine()) && n++ < 100) if (h.StartsWith("Host:", StringComparison.OrdinalIgnoreCase)) host = h.Substring(5).Trim();
+                    var p = linha.Split(' '); var nome = p.Length > 1 ? p[1].Split('?')[0].TrimStart('/') : ""; if (nome == "") nome = "index.html";
+                    byte[] b = null; string st = "404 Not Found";
+                    if (p[0] != "GET" || host != "127.0.0.1:" + PORTA) st = "403 Forbidden"; else { b = Recurso(nome); if (b != null) st = "200 OK"; }
+                    b ??= Encoding.UTF8.GetBytes("nada aqui");
+                    var cab = "HTTP/1.1 " + st + "\r\nContent-Type: " + (st[0] == '2' ? Tipo(nome) : "text/plain") + "\r\nContent-Length: " + b.Length + "\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n";
+                    s.Write(Encoding.ASCII.GetBytes(cab)); s.Write(b); s.Flush();
+                }
+            }
+            catch { }
+        }
+        static string Navegador()
+        {
+            foreach (var b in new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.LocalApplicationData })
+                foreach (var r in new[] { "Microsoft\\Edge\\Application\\msedge.exe", "Google\\Chrome\\Application\\chrome.exe" })
+                { var f = Path.Combine(Environment.GetFolderPath(b), r); if (File.Exists(f)) return f; }
+            return null;
+        }
+        static void AbrirJanela()
+        {
+            var url = "http://127.0.0.1:" + PORTA + "/"; var nav = Navegador();
+            try
+            {
+                if (nav == null) { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); return; }
+                var psi = new ProcessStartInfo(nav) { UseShellExecute = false };
+                foreach (var a in new[] { "--app=" + url, "--user-data-dir=" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DarkPC", "janela"), "--no-first-run", "--no-default-browser-check", "--window-size=1180,800" }) psi.ArgumentList.Add(a);
+                Process.Start(psi);
+            }
+            catch (Exception e) { Log("janela: " + e.Message); }
+        }
+        // ícone perto do relógio: clique abre o app, botão direito mostra o menu. Ctrl+Alt+D abre de qualquer lugar.
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct NOTIFYICON { public int cbSize; public IntPtr hWnd; public int uID, uFlags, uCallbackMessage; public IntPtr hIcon; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip; public int dwState, dwStateMask; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo; public int uVersion; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle; public int dwInfoFlags; public Guid guidItem; public IntPtr hBalloonIcon; }
+        [StructLayout(LayoutKind.Sequential)] struct POINT { public int x, y; }
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern bool Shell_NotifyIconW(int m, ref NOTIFYICON d);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadIconW(IntPtr inst, IntPtr id);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern uint RegisterWindowMessageW(string s);
+        [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr h, int id, uint mod, uint vk);
+        [DllImport("user32.dll")] static extern IntPtr CreatePopupMenu();
+        [DllImport("user32.dll")] static extern bool DestroyMenu(IntPtr m);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool AppendMenuW(IntPtr m, uint f, IntPtr id, string t);
+        [DllImport("user32.dll")] static extern int TrackPopupMenu(IntPtr m, uint f, int x, int y, int r, IntPtr h, IntPtr rc);
+        [DllImport("user32.dll")] static extern bool GetCursorPos(out POINT p);
+        static WndProcD bandejaRef; static NOTIFYICON icone; static uint barraNova;
+        static IntPtr BandejaWnd(IntPtr h, uint m, IntPtr w, IntPtr l)
+        {
+            if (m == 0x8002) // clique no ícone
+            {
+                int ev = (int)(l.ToInt64() & 0xFFFF);
+                if (ev == 0x0202) AbrirJanela();
+                else if (ev == 0x0205)
+                {
+                    var mn = CreatePopupMenu(); AppendMenuW(mn, 0, new IntPtr(1), "Abrir o Dark\tCtrl+Alt+D"); AppendMenuW(mn, 0, new IntPtr(2), "Arquivos recebidos do celular"); AppendMenuW(mn, 0x800, IntPtr.Zero, null); AppendMenuW(mn, 0, new IntPtr(3), "Sair");
+                    GetCursorPos(out var pt); SetForegroundWindow(h); int r = TrackPopupMenu(mn, 0x100 | 0x20, pt.x, pt.y, 0, h, IntPtr.Zero); DestroyMenu(mn);
+                    if (r == 1) AbrirJanela();
+                    if (r == 2) { Directory.CreateDirectory(PastaRecebidos); Process.Start(new ProcessStartInfo(PastaRecebidos) { UseShellExecute = true }); }
+                    if (r == 3) { Shell_NotifyIconW(2, ref icone); Environment.Exit(0); }
+                }
+                return IntPtr.Zero;
+            }
+            if (m == 0x0312) { AbrirJanela(); return IntPtr.Zero; } // Ctrl+Alt+D
+            if (barraNova != 0 && m == barraNova) { Shell_NotifyIconW(0, ref icone); return IntPtr.Zero; } // o Explorer reiniciou: põe o ícone de volta
+            return DefWindowProcW(h, m, w, l);
+        }
+        static volatile bool bandejaOk;
+        static void Bandeja()
+        {
+            var t = new Thread(() =>
+            {
+                try
+                {
+                    bandejaRef = BandejaWnd; var inst = GetModuleHandleW(null);
+                    var wc = new WNDCLASSEX { cbSize = (uint)Marshal.SizeOf<WNDCLASSEX>(), lpfnWndProc = Marshal.GetFunctionPointerForDelegate(bandejaRef), hInstance = inst, lpszClassName = "DarkBandeja" };
+                    RegisterClassExW(ref wc); barraNova = RegisterWindowMessageW("TaskbarCreated");
+                    var h = CreateWindowExW(0, "DarkBandeja", "Dark", 0, 0, 0, 0, 0, IntPtr.Zero, IntPtr.Zero, inst, IntPtr.Zero);
+                    icone = new NOTIFYICON { cbSize = Marshal.SizeOf<NOTIFYICON>(), hWnd = h, uID = 1, uFlags = 1 | 2 | 4, uCallbackMessage = 0x8002, hIcon = LoadIconW(inst, new IntPtr(32512)), szTip = "Dark (clique pra abrir)" };
+                    bandejaOk = h != IntPtr.Zero && icone.hIcon != IntPtr.Zero; Shell_NotifyIconW(0, ref icone);
+                    if (!RegisterHotKey(h, 1, 0x4000 | 1 | 2, 0x44)) Log("Ctrl+Alt+D já é usado por outro programa");
+                    while (GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0) { TranslateMessage(ref msg); DispatchMessageW(ref msg); }
+                }
+                catch (Exception e) { Log("bandeja: " + e.Message); }
+            }) { IsBackground = true };
+            t.SetApartmentState(ApartmentState.STA); t.Start();
+        }
+        static void Atalhos(string exe)
+        {
+            var q = exe.Replace("'", "''");
+            PS("$w=New-Object -ComObject WScript.Shell; foreach($d in @([Environment]::GetFolderPath('Desktop'),[Environment]::GetFolderPath('Programs'))){$s=$w.CreateShortcut((Join-Path $d 'Dark.lnk'));$s.TargetPath='" + q + "';$s.IconLocation='" + q + ",0';$s.Description='App do Dark';$s.Save()}", 15000);
+        }
+
         // ---------- instalar (copia pra AppData e inicia com o Windows) ----------
-        static void Install()
+        static void Install(bool fundo, bool temCodigo)
         {
             Directory.CreateDirectory(Dir);
             var target = Path.Combine(Dir, "DarkPC.exe");
@@ -518,12 +628,13 @@ namespace DarkPC
             if (!string.Equals(Path.GetFullPath(me), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             {
                 foreach (var p in Process.GetProcessesByName("DarkPC")) if (p.Id != Environment.ProcessId) { try { p.Kill(); p.WaitForExit(3000); } catch { } }
-                File.Copy(me, target, true);
+                for (int i = 0; ; i++) try { File.Copy(me, target, true); break; } catch (IOException) when (i < 10) { Thread.Sleep(500); }
+                Atalhos(target);
             }
-            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) k.SetValue("DarkPC", "\"" + target + "\"");
+            using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run")) if (temCodigo) k.SetValue("DarkPC", "\"" + target + "\" --fundo");
             if (!string.Equals(Path.GetFullPath(me), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase))
             {
-                Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+                Process.Start(new ProcessStartInfo(target, fundo ? "--fundo" : "") { UseShellExecute = true });
                 Environment.Exit(0);
             }
         }
@@ -553,6 +664,13 @@ namespace DarkPC
                 var volta = new List<byte>(); for (int i = 0; i < total; i++) { var j = JsonDocument.Parse(Json(w => Pedaco("{\"p\":\"" + JsonEncodedText.Encode(arq) + "\",\"i\":" + i + "}", w))).RootElement; volta.AddRange(Convert.FromBase64String(j.GetProperty("b64").GetString())); }
                 File.Delete(arq); if (!volta.SequenceEqual(orig)) throw new Exception("arquivo voltou diferente"); return total + " pedaços, igual";
             });
+            T("app no PC", () => {
+                if (!Servir()) throw new Exception("não abriu a porta");
+                string Pede(string cam, string host = null) { using var r = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:" + PORTA + cam); if (host != null) r.Headers.Host = host; var x = Http.Send(r); using var rd = new StreamReader(x.Content.ReadAsStream()); return (int)x.StatusCode + " " + rd.ReadToEnd(); }
+                if (!Pede("/").Contains("App do Dark")) throw new Exception("index"); if (!Pede("/app.js").StartsWith("200 ")) throw new Exception("app.js"); if (!Pede("/novo.js").Contains("cassino")) throw new Exception("novo.js");
+                if (!Pede("/../codigo.txt").StartsWith("404")) throw new Exception("arquivo de fora"); if (!Pede("/", "site-do-mal.com").StartsWith("403")) throw new Exception("host estranho"); return "telas ok, " + (Navegador() ?? "sem navegador");
+            });
+            T("ícone na bandeja", () => { Bandeja(); for (int i = 0; i < 50 && !bandejaOk; i++) Thread.Sleep(100); if (!bandejaOk) throw new Exception("não criou"); return "ok"; });
             T("midia", () => Midia("50").Item2);
             T("tela", () => { var b = Tela(640, 40); return b == null ? "sem print (runner sem tela)" : (b.Length / 1024) + " KB"; });
             File.WriteAllText(saida, sb.ToString());
@@ -565,19 +683,19 @@ namespace DarkPC
             if (args.Length >= 4 && args[0] == "--selftest") return SelfTest(args);
             if (args.Length >= 2 && args[0] == "--testefuncoes") return TesteFuncoes(args[1]);
             Directory.CreateDirectory(Dir);
+            bool fundo = args.Contains("--fundo"); // ligou junto com o Windows: não abre a janela
             var clip = Clipboard().Trim();
-            bool novo = clip.StartsWith("darkpc1.") && LoadCode(clip);
+            bool novo = clip.StartsWith("darkpc1.") && LoadCode(clip) && !(File.Exists(ConfigFile) && File.ReadAllText(ConfigFile).Trim() == clip);
             if (novo) File.WriteAllText(ConfigFile, clip);
-            else if (!File.Exists(ConfigFile) || !LoadCode(File.ReadAllText(ConfigFile)))
-            {
-                Msg("Copia o código que o Dark te mandou no privado (manda !pc pra ele) e abre o DarkPC de novo.");
-                return 1;
-            }
-            try { Install(); } catch (Exception e) { Log("instalar: " + e.Message); }
+            bool temCodigo = novo || (File.Exists(ConfigFile) && LoadCode(File.ReadAllText(ConfigFile))); // sem código o app abre igual; só o controle do PC fica desligado
+            try { Install(fundo, temCodigo); } catch (Exception e) { Log("instalar: " + e.Message); }
+            if (novo) foreach (var p in Process.GetProcessesByName("DarkPC")) if (p.Id != Environment.ProcessId) { try { p.Kill(); p.WaitForExit(3000); } catch { } } // troca o que tava rodando com o código velho
             bool criado;
             using var mutex = new Mutex(true, "DarkPC_unico", out criado);
-            if (!criado) { if (novo) Msg("DarkPC atualizado com o código novo. Reinicie o PC (ou feche o DarkPC no Gerenciador de Tarefas e abra de novo)."); return 0; }
-            if (novo) Msg("✅ DarkPC instalado!\n\nAgora o Dark consegue desligar, reiniciar, suspender e bloquear este PC.\nEle fica rodando escondido e liga junto com o Windows.\n\nTesta no Discord: \"dark o pc tá ligado?\"");
+            if (!criado) { if (!fundo) AbrirJanela(); return 0; }
+            Servir(); Bandeja();
+            if (!fundo) AbrirJanela();
+            if (!temCodigo) { Log("app aberto sem controle do PC"); Thread.Sleep(Timeout.Infinite); }
             Log("ligado: " + Environment.MachineName + " " + Mac());
             Task.WaitAll(Heartbeat(), Listen(), Vigia());
             return 0;

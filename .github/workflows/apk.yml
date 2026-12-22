@@ -2,7 +2,7 @@ name: Gerar APK do Dark
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'teste-*']
     paths-ignore: ['episodios/**', '.github/workflows/episodio.yml', 'cassino-site/**', '.github/workflows/cassino-site.yml']
   workflow_dispatch:
 
@@ -21,7 +21,9 @@ jobs:
         with:
           node-version: 24
       - name: Montar DarkPC.exe
-        run: dotnet publish pc-agent/DarkPC.csproj -c Release -o pcout
+        run: |
+          node scripts/versao.js
+          dotnet publish pc-agent/DarkPC.csproj -c Release -o pcout -p:DARK_VERSAO=${{ github.run_number }}
       - name: Testar a criptografia do DarkPC contra a do bot
         shell: pwsh
         run: |
@@ -36,6 +38,22 @@ jobs:
           $p = Start-Process -FilePath pcout/DarkPC.exe -ArgumentList "--testefuncoes", "vt/funcoes.txt" -Wait -PassThru
           Get-Content vt/funcoes.txt
           if ($p.ExitCode -ne 0) { throw "testes do DarkPC: $($p.ExitCode) falha(s)" }
+      - name: Abrir o app de PC de verdade e ver se carrega no Edge
+        shell: pwsh
+        run: |
+          Start-Process -FilePath pcout/DarkPC.exe
+          $ok = $false
+          foreach ($i in 1..40) { Start-Sleep 1; try { if ((Invoke-WebRequest http://127.0.0.1:47821/ -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+          if (!$ok) { Get-Content "$env:APPDATA/DarkPC/log.txt" -ErrorAction SilentlyContinue; throw "o app não subiu" }
+          Start-Sleep 5
+          Get-Process DarkPC, msedge -ErrorAction SilentlyContinue | Group-Object ProcessName | Format-Table Name, Count
+          if (!(Get-Process msedge -ErrorAction SilentlyContinue)) { throw "a janela não abriu" }
+          if (!(Test-Path "$([Environment]::GetFolderPath('Desktop'))/Dark.lnk")) { throw "sem atalho na área de trabalho" }
+          $edge = "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe"
+          & $edge --headless=new --disable-gpu --user-data-dir="$env:TEMP/edt" --virtual-time-budget=8000 --dump-dom http://127.0.0.1:47821/ | Out-File dom.txt
+          $dom = Get-Content dom.txt -Raw
+          if ($dom -notmatch 'class="[^"]*\bpc\b' -or $dom -match 'id="falhaBox"') { throw "a tela não carregou direito" }
+          Write-Host "tela ok"
       - uses: actions/upload-artifact@v4
         with:
           name: DarkPC
@@ -61,6 +79,7 @@ jobs:
 
       - name: Criar projeto Android
         run: |
+          node scripts/versao.js
           node scripts/build-web.js
           npx cap add android
           node scripts/patch-android.js
@@ -68,7 +87,11 @@ jobs:
 
       - name: Montar APK
         working-directory: android
+        env:
+          DARK_KEYSTORE: ${{ secrets.DARK_KEYSTORE }}
         run: |
+          # assinatura fixa: sem ela o Android não deixa instalar a versão nova por cima da antiga
+          if [ -n "$DARK_KEYSTORE" ]; then mkdir -p ~/.android && echo "$DARK_KEYSTORE" | tr -d ' \r\n' | base64 -d > ~/.android/debug.keystore && keytool -list -keystore ~/.android/debug.keystore -storepass android | tail -2; else echo "::warning::sem o secret DARK_KEYSTORE: este APK só instala desinstalando o antigo"; fi
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
@@ -85,13 +108,14 @@ jobs:
           path: Dark.apk
 
       - name: Publicar pra baixar no celular
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: App do Dark v1.0.${{ github.run_number }}
           body: |
             Baixa o **Dark.apk** aqui embaixo e instala (o Android vai pedir pra permitir instalar apps desta fonte).
-            **DarkPC.exe**: pra o Dark controlar teu PC (manda `!pc` no privado do Dark pra pegar teu código).
+            **DarkPC.exe**: o app no PC (Windows). Abre e cola o mesmo código do `!app`. Pra o Dark também controlar teu PC, manda `!pc` no privado dele, copia o código e abre o DarkPC.
             Primeira vez: manda `!app` no Discord e cola o código que o Dark te mandar no privado.
           files: |
             Dark.apk

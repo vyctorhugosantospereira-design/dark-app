@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
+    <DARK_VERSAO Condition="'$(DARK_VERSAO)' == ''">0</DARK_VERSAO>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
     <Nullable>disable</Nullable>
@@ -14,7 +15,13 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <DebuggerSupport>false</DebuggerSupport>
     <NoWarn>CA1416;IL2026;IL3050</NoWarn>
-    <Product>DarkPC</Product>
-    <Description>Deixa o Dark (bot do Discord) desligar, reiniciar, suspender e bloquear este PC</Description>
+    <Product>Dark</Product>
+    <ApplicationIcon>dark.ico</ApplicationIcon>
+    <Version>1.0.$(DARK_VERSAO)</Version>
+    <Description>App do Dark pro PC</Description>
   </PropertyGroup>
+  <!-- as telas do app (as mesmas do celular) vão dentro do .exe -->
+  <ItemGroup>
+    <EmbeddedResource Include="../www/index.html;../www/app.js;../www/novo.js;../www/versao.js" LogicalName="www/%(Filename)%(Extension)" />
+  </ItemGroup>
 </Project>

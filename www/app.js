@@ -59,10 +59,23 @@ const Ponte = {
         else res = await this.open(unb64u(m.message), this.T.res);
       } catch (_) { return; }
       if (res.push) { onPush(res.push); return; }
-      const p = this.pending.get(res.id); if (!p) return;
-      this.pending.delete(res.id); clearTimeout(p.timer);
-      res.ok ? p.ok(res.data) : p.no(new Error(res.error || "erro"));
+      this.entrega(res);
     };
+  },
+  entrega(res) {
+    const p = this.pending.get(res.id); if (!p) return;
+    this.pending.delete(res.id); clearTimeout(p.timer);
+    res.ok ? p.ok(res.data) : p.no(new Error(res.error || "erro"));
+  },
+  site: String(window.DARK_SITE || "https://cassino-do-dark.vyctorhugosantospereira.workers.dev"),
+  async rapido(body) {
+    try {
+      const r = await fetch(this.site + "/api/app", { method: "POST", body: JSON.stringify({ top: this.T.cmd, b: body }) });
+      if (r.status === 504) return "depois";
+      if (!r.ok) { this.rapidoDesligado = Date.now() + 60000; return null; }
+      const j = await r.json(); if (j.depois) return "depois"; if (!j.b) { this.rapidoDesligado = Date.now() + 60000; return null; }
+      const res = await this.open(unb64u(j.b), this.T.res); this.lastRx = Date.now(); setConn(true); return res;
+    } catch (_) { this.rapidoDesligado = Date.now() + 60000; return null; }
   },
   // 🪣 fila: até 40 pedidos seguidos, depois 1 a cada 2 s (o ntfy grátis aceita ~60 de vez e 1 a cada 5 s; se passar, espera e tenta de novo)
   fichas: 40, fichasEm: 0,
@@ -82,6 +95,12 @@ const Ponte = {
     const wait = new Promise((ok, no) => { const timer = setTimeout(() => { this.pending.delete(id); no(new Error("o Dark não respondeu (tá ligado?)")); }, timeout + 90000); this.pending.set(id, { ok, no, timer }); });
     wait.catch(() => {});
     let r;
+    // ⚡ primeiro tenta o caminho rápido (site do Dark no Cloudflare): resposta na hora e sem limite de pedidos. Se não der, vai pelo correio.
+    if (body.length < 250000 && Date.now() > (this.rapidoDesligado || 0)) {
+      const rr = await this.rapido(body);
+      if (rr === "depois") { const p = this.pending.get(id); if (p) { clearTimeout(p.timer); p.timer = setTimeout(() => { this.pending.delete(id); p.no(new Error("o Dark não respondeu (tá ligado?)")); }, timeout); } return wait; }
+      if (rr) { this.entrega(rr); return wait; }
+    }
     for (let tent = 0; tent < 5; tent++) {
       await this.vez(); // não estoura o limite do correio (fila de pedidos)
       try {
@@ -156,7 +175,7 @@ function go(t) {
   tab = t;
   document.querySelectorAll("main>section").forEach(s => s.classList.toggle("hidden", s.dataset.tab !== t));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("sel", b.dataset.go === t));
-  if (t === "painel") { loadStatus(); loadNotif(); loadResumo(); loadRot(); } if (t === "coins") loadCoins(); if (t === "galera") gAbrir(gAba); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels();
+  if (t === "painel") { loadStatus(); loadNotif(); loadResumo(); loadRot(); } if (t === "coins") loadCoins(); if (t === "galera") gAbrir(gAba); if (t === "casa") { loadPC(); loadJogos(); loadCasa(); baseStatus(); } if (t === "musica") loadMusic(); if (t === "tv") TVI.abrir(); if (t === "servidor") loadChannels(); if (typeof abriuAba === "function") abriuAba(t);
   if (t === "chat") setTimeout(() => $("#main").scrollTop = 1e9, 50);
 }
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => go(b.dataset.go));
@@ -606,7 +625,7 @@ const dt = ms => new Date(ms).toLocaleString("pt-BR", { weekday: "short", day: "
 function gAbrir(a) {
   gAba = a; document.querySelectorAll("#gSub [data-g]").forEach(b => b.classList.toggle("sel", b.dataset.g === a));
   document.querySelectorAll(".gsec").forEach(x => x.classList.toggle("on", x.id === "g-" + a));
-  ({ perfil: () => verPerfil(), conq: loadConq, mural: loadMural, agenda: loadAgenda, enq: loadEnq, fut: loadFut, staff: loadStaff })[a]();
+  ({ perfil: () => verPerfil(), conq: loadConq, mural: loadMural, agenda: loadAgenda, enq: loadEnq, fut: loadFut, staff: loadStaff, eps: () => loadEps() })[a]();
 }
 document.querySelectorAll("#gSub [data-g]").forEach(b => b.onclick = () => gAbrir(b.dataset.g));
 // 👤 perfil
@@ -902,7 +921,7 @@ async function sharePng(b64, name) {
 async function start(code) {
   await Ponte.setup(code);
   $("#pair").classList.add("hidden"); ["#hdr", "#main", "#nav"].forEach(s => $(s).classList.remove("hidden"));
-  go("painel");
+  go(typeof abaInicial === "function" ? abaInicial() : "painel");
   widgetCfg(); checaPendente();
 }
 $("#pairBtn").onclick = () => {
@@ -1234,5 +1253,3 @@ $("#tvAdd").onclick = () => busy($("#tvAdd"), async () => {
   if (!/^https?:\/\//i.test(url)) return toast("cola um link começando com http");
   const a = await TVI.instalarDe(url, nome); $("#tvUrl").value = ""; $("#tvNome").value = ""; toast(a.repo === true ? `📦 ${a.nome} adicionado — escolhe os addons dele aqui embaixo` : `🧩 addon ${a.nome} instalado`, 3500);
 }).catch(() => {});
-window.__darkOk = true;
-(function boot() { const code = store.get("dark_code"); if (!code && store.get("dark_tv") === "1") return TV.status(); if (code) start(code).catch(() => $("#pair").classList.remove("hidden")); else $("#pair").classList.remove("hidden"); })();

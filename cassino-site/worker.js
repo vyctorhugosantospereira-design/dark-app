@@ -11,7 +11,7 @@ export default {
 };
 
 const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
-const SEG = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY" };
+const SEG = { "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "frame-ancestors https://localhost http://127.0.0.1:47821" }; // só o app do Dark (celular e PC) pode abrir o site por dentro
 const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, "0")).join("");
 
 export class Mesa {
@@ -65,6 +65,16 @@ export class Mesa {
       const b = this.bot(); if (b) try { b.send(JSON.stringify({ t: "auth", cid, tok, tela })); } catch (_) {}
       else srv.send(JSON.stringify({ ev: "offline" }));
       return new Response(null, { status: 101, webSocket: cli });
+    }
+    // ---- 📱 ponte rápida do app: o pedido já vem criptografado com a chave da pessoa; aqui só passa adiante ----
+    if (p === "/api/app") {
+      const cors = r => { r.headers.set("Access-Control-Allow-Origin", "*"); return r; };
+      if (req.method !== "POST") return cors(json({ erro: "só POST" }, 405));
+      if (!this.bot()) return cors(json({ erro: "offline" }, 503));
+      const t = await req.text(); if (t.length > 300000) return cors(json({ erro: "grande demais" }, 413));
+      let c; try { c = JSON.parse(t); } catch (_) { return cors(json({ erro: "pedido inválido" }, 400)); }
+      const r = await this.paraBot({ t: "req", path: p, body: { top: String(c.top || "").slice(0, 60), b: String(c.b || "") } });
+      return cors(r ? json(r.json, r.status || 200) : json({ erro: "sem resposta" }, 504));
     }
     // ---- API (passa pro bot e devolve a resposta dele) ----
     if (p.startsWith("/api/")) {
